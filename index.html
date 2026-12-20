@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Forum Kit</title>
+<meta name="description" content="Equipment tracking for The Forum Theatre: scan a tag, see the kit, check it out, log faults and tests.">
+<meta name="theme-color" content="#13245a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Forum Kit">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Saira+Stencil+One&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="#home" aria-label="Forum Kit home">
+    <img src="icon-192.png" alt="" width="30" height="30">
+    <span>FORUM KIT</span>
+  </a>
+  <button class="sync" id="sync" aria-label="Sync status"><span class="dot" id="syncDot"></span><span id="syncTxt">Loading…</span></button>
+  <a class="me" id="meBtn" href="#me" aria-label="Your account"><span id="meIco">?</span></a>
+</header>
+
+<main id="view" class="wrap" aria-live="polite"><p class="loading">Loading the kit…</p></main>
+
+<nav class="tabs" aria-label="Main">
+  <a href="#home" data-t="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+  <a href="#kit" data-t="kit"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg>Kit</a>
+  <button class="scanbtn" id="scanTab" aria-label="Scan a tag"><span class="c"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg></span><b>Scan</b></button>
+  <a href="#shows" data-t="shows"><svg viewBox="0 0 24 24"><path d="M4 5h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4z"/><path d="M10 5v12" stroke-dasharray="2 2"/></svg>Shows</a>
+  <a href="#faults" data-t="faults"><svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.5"/></svg>Faults<i class="badge" id="faultBadge" hidden></i></a>
+</nav>
+
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetBody"></div></div>
+<div class="toast" id="toast" role="status"></div>
+
+<section class="scanner" id="scanner" hidden aria-label="Scanner">
+  <div id="reader"></div>
+  <div class="scanhud">
+    <div class="scantop">
+      <button class="round" id="scanClose" aria-label="Close scanner">✕</button>
+      <div class="scanmode" id="scanMode">Scan a tag</div>
+      <button class="round" id="scanTorch" aria-label="Torch" hidden>⚡</button>
+    </div>
+    <div class="reticle" id="reticle"><i></i><i></i><i></i><i></i><span class="laser"></span></div>
+    <div class="scanfoot">
+      <div class="scancard" id="scanCard"><b>Point at a Forum tag or any barcode</b><small>QR codes, Code 128, EAN and Data Matrix</small></div>
+      <div class="scanbtns"><button class="btn" id="scanType">Type number</button><button class="btn" id="scanPhoto">Use a photo</button></div>
+    </div>
+  </div>
+  <div class="flash" id="flash"></div>
+</section>
+<input type="file" id="photoIn" accept="image/*" hidden>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="app.js"></script>
+</body>
+</html>
