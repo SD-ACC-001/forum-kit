@@ -5,11 +5,11 @@
 const CFG = window.FK_CONFIG || {};
 const DEMO = !CFG.API_URL;
 const SITE = (CFG.SITE_URL || (location.origin + location.pathname)).replace(/#.*$/, "");
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 
 /* ---------------- reference data ---------------- */
 const CATS = {LX:["Lighting","#ff2d78"],SND:["Sound","#3d8bff"],RF:["Radio mics","#8b5cf6"],VID:["Video","#00a3c4"],RIG:["Rigging","#f97316"],PWR:["Power","#ca8a04"],COM:["Comms","#16b37a"],STG:["Staging","#a16207"],IT:["IT","#64748b"],FUR:["Furniture & props","#0d9488"]};
-const ST = {store:["In store","#16b37a"],rig:["In rig","#3d8bff"],out:["Checked out","#8b5cf6"],fault:["Fault","#ff4d4d"],missing:["Missing","#d99a00"],retired:["Retired","#64748b"]};
+const ST = {store:["In store","var(--mute)"],rig:["In rig","var(--info)"],out:["Checked out","var(--out)"],fault:["Fault","var(--bad)"],missing:["Missing","var(--warn)"],retired:["Retired","var(--line2)"]};
 const LOCS = ["Rig · FOH bar","Rig · LX1","Rig · LX2","Rig · LX3","Stage","Control room","RF rack","LX store","Sound store","Rigging store","Rehearsal room"];
 const ACT_COL = {fault:"#ff4d4d",fix:"#16b37a",out:"#8b5cf6",in:"#3d8bff",pat:"#ca8a04",loler:"#f97316",move:"#00a3c4",audit:"#0d9488",add:"#64748b",edit:"#64748b",show:"#ff2d78",import:"#64748b"};
 
@@ -39,8 +39,9 @@ const statusForLoc = l => /^rig\b/i.test(l || "") ? "rig" : "store";
 function toast(t, ms = 2600){ const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), ms); }
 function qrSvg(text){ try { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createSvgTag({cellSize:4, margin:0, scalable:true}); } catch(e){ return ""; } }
 const tagUrl = id => SITE + "#" + id;
-const ico = it => `<span class="ico" style="background:${CATS[it.cat]?.[1] || "#64748b"}">${esc(it.cat || "?")}</span>`;
-const pill = st => `<span class="pill" style="background:${ST[st]?.[1] || "#64748b"}">${esc(ST[st]?.[0] || st)}</span>`;
+const ico = it => `<span class="cat">${esc(it.cat || "—")}</span>`;
+const pill = st => `<span class="status"><i class="dot" style="background:${ST[st]?.[1] || "var(--mute)"}"></i>${esc(ST[st]?.[0] || st)}</span>`;
+const CHEV = `<svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>`;
 
 /* ---------------- state ---------------- */
 const S = {
@@ -204,45 +205,43 @@ function vHome(){
   const comps = all.flatMap(i => [pat(i), loler(i)]).filter(Boolean);
   const over = comps.filter(x => x.state === "over").length, soon = comps.filter(x => x.state === "soon").length, ok = comps.length - over - soon;
   const overItems = all.filter(i => [pat(i), loler(i)].some(x => x?.state === "over"));
-  const pct = comps.length ? Math.round(ok / comps.length * 100) : 100;
-  const R = 46, C = 2 * Math.PI * R, tot = Math.max(comps.length, 1);
-  const seg = (n, off, col) => n ? `<circle cx="60" cy="60" r="${R}" fill="none" stroke="${col}" stroke-width="14" stroke-dasharray="${C*n/tot} ${C}" stroke-dashoffset="${-C*off/tot}" transform="rotate(-90 60 60)"/>` : "";
+  const tot = Math.max(comps.length, 1), pct = comps.length ? Math.round(ok / tot * 100) : 100;
   const real = S.log.filter(h => h.action !== "add" && h.action !== "import");
-  const feed = (real.length >= 4 ? real : S.log).slice(0, 8);
-  const locs = {}; all.forEach(i => { const l = i.status === "out" ? "Out: " + (i.holder || "?") : i.loc || "Unknown"; (locs[l] ||= {n:0, f:0}); locs[l].n++; if (i.status === "fault" || i.status === "missing") locs[l].f++; });
+  const feed = (real.length >= 4 ? real : S.log).slice(0, 6);
+  const locs = {}; all.forEach(i => { if (i.status === "out") return; const l = i.loc || "Unknown"; (locs[l] ||= {n:0, f:0}); locs[l].n++; if (i.status === "fault" || i.status === "missing") locs[l].f++; });
   const shows = Object.values(S.shows);
-  const headline = c("fault") ? `${c("fault")} item${c("fault")>1?"s":""} down${overItems.length ? `, ${overItems.length} overdue a test` : ""}` : overItems.length ? `${overItems.length} item${overItems.length>1?"s":""} overdue a test` : "Every item accounted for";
+  const nf = all.filter(i => i.faultText).length;
+  const row = (href, title, sub, right = "", attr = "") => `<a class="row" href="${href}" ${attr}><div class="t"><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}</div><span class="r">${right}</span>${CHEV}</a>`;
+  const attn = [
+    S.queue.length ? `<button class="row" id="flushNow"><div class="t"><b>${S.queue.length} change${S.queue.length>1?"s":""} waiting to send</b><small>Saved on this phone</small></div><span class="r">Send</span></button>` : "",
+    nf ? row("#faults", `<span class="status"><i class="dot" style="background:var(--bad)"></i>${nf} open fault${nf>1?"s":""}</span>`, esc(all.filter(i => i.faultText).slice(0, 3).map(i => i.name).join(", "))) : "",
+    overItems.length ? row("#kit", `<span class="status"><i class="dot" style="background:var(--warn)"></i>${overItems.length} overdue PAT / LOLER</span>`, esc(overItems.slice(0, 3).map(i => i.name).join(", ")), "", 'data-filter="due"') : "",
+    c("missing") ? row("#kit", `${c("missing")} missing`, "Not found at last audit", "", 'data-filter="missing"') : "",
+    c("out") ? row("#kit", `${c("out")} checked out`, esc([...new Set(all.filter(i => i.status === "out").map(i => i.holder))].join(", ")), "", 'data-filter="out"') : ""
+  ].filter(Boolean);
   return `
-  <section class="hero">
-    <h1>${headline}</h1>
-    <p>${all.length} tagged items across ${Object.keys(locs).length} locations. Scan any tag to see what it is, where it lives and when it was last tested.</p>
-    <div class="big">
-      <a href="#kit" data-filter="rig"><b>${c("rig")}</b><small>In the rig</small></a>
+  <section class="page">
+    <h1>Kit status</h1>
+    <div class="meta">${all.length} items · ${Object.keys(locs).length} locations${S.lastSync ? " · updated " + S.lastSync.toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"}) : ""}</div>
+    <div class="stats">
+      <a href="#kit" data-filter="rig"><b>${c("rig")}</b><small>In rig</small></a>
       <a href="#kit" data-filter="store"><b>${c("store")}</b><small>In store</small></a>
-      <a href="#kit" data-filter="out"><b>${c("out")}</b><small>Checked out</small></a>
-      <a href="#faults"><b style="${c("fault") ? "color:#ff8fb1" : ""}">${c("fault")}</b><small>Faulty</small></a>
+      <a href="#kit" data-filter="out"><b>${c("out")}</b><small>Out</small></a>
+      <a href="#faults"><b>${c("fault")}</b><small>Faulty</small></a>
     </div>
   </section>
-  <div class="alerts">
-    ${S.queue.length ? `<button class="alert" id="flushNow"><i style="background:var(--warn)"></i><div><b>${S.queue.length} change${S.queue.length>1?"s":""} waiting for signal</b><small>Saved on this phone. They'll send automatically.</small></div><span class="go">Send</span></button>` : ""}
-    ${overItems.length ? `<a class="alert" href="#kit" data-filter="due"><i style="background:var(--bad)"></i><div><b>${overItems.length} item${overItems.length>1?"s":""} overdue PAT or LOLER</b><small>${esc(overItems.slice(0, 3).map(i => i.name).join(", "))}${overItems.length > 3 ? "…" : ""}</small></div><span class="go">Fix</span></a>` : ""}
-    ${c("missing") ? `<a class="alert" href="#kit" data-filter="missing"><i style="background:var(--warn)"></i><div><b>${c("missing")} item${c("missing")>1?"s":""} missing</b><small>Not found at the last audit</small></div><span class="go">Find</span></a>` : ""}
-    ${c("out") ? `<a class="alert" href="#kit" data-filter="out"><i style="background:var(--out)"></i><div><b>${c("out")} item${c("out")>1?"s":""} out of the building</b><small>${esc([...new Set(all.filter(i => i.status === "out").map(i => i.holder))].join(", "))}</small></div><span class="go">View</span></a>` : ""}
-    ${shows.map(sh => `<a class="alert" href="#show-${esc(sh.id)}"><i style="background:var(--acc)"></i><div><b>${esc(sh.name)} pull list</b><small>${Object.keys(sh.out||{}).length}/${sh.items.length} loaded${sh.dates ? " · " + esc(sh.dates) : ""}</small></div><span class="go">Open</span></a>`).join("")}
+  <div class="sec"><h2>Needs attention</h2></div>
+  <div class="rows">${attn.join("") || `<div class="row"><div class="t"><b>Nothing outstanding</b></div></div>`}</div>
+  ${shows.length ? `<div class="sec"><h2>Shows</h2><a href="#shows">All</a></div><div class="rows">${shows.map(sh => row("#show-" + esc(sh.id), esc(sh.name), esc(sh.dates || ""), `${Object.keys(sh.out||{}).length}/${sh.items.length} loaded`)).join("")}</div>` : ""}
+  <div class="sec"><h2>Testing</h2></div>
+  <div class="card pad"><b>${pct}% in date</b>
+    <div class="compbar"><span style="width:${ok/tot*100}%;background:var(--ok)"></span><span style="width:${soon/tot*100}%;background:var(--warn)"></span><span style="width:${over/tot*100}%;background:var(--bad)"></span></div>
+    <div class="legend"><span><i class="dot" style="background:var(--ok)"></i>${ok} in date</span><span><i class="dot" style="background:var(--warn)"></i>${soon} due in 30 days</span><span><i class="dot" style="background:var(--bad)"></i>${over} overdue</span></div>
   </div>
-  <div class="grid2">
-    <div class="card"><h2>Compliance</h2>
-      <div class="comp">
-        <svg viewBox="0 0 120 120" role="img" aria-label="${pct}% of PAT and LOLER checks in date"><circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--panel2)" stroke-width="14"/>${seg(ok,0,"var(--ok)")}${seg(soon,ok,"var(--warn)")}${seg(over,ok+soon,"var(--bad)")}<text x="60" y="60" text-anchor="middle" font-size="26" font-weight="800" fill="currentColor">${pct}%</text><text x="60" y="77" text-anchor="middle" font-size="11" fill="currentColor" opacity=".6">in date</text></svg>
-        <div class="legend"><div><i style="background:var(--ok)"></i>${ok} in date</div><div><i style="background:var(--warn)"></i>${soon} due within 30 days</div><div><i style="background:var(--bad)"></i>${over} overdue</div></div>
-      </div>
-    </div>
-    <div class="card"><h2>Live activity</h2>
-      <ul class="feed">${feed.map(h => { const it = S.items[h.id] || {cat:"", name:h.id}; return `<li><span class="ico" style="background:${ACT_COL[h.action] || "#64748b"}">${esc((h.action || "").slice(0,3).toUpperCase())}</span><div><a href="#${esc(h.id)}"><b>${esc(h.detail)}</b></a><small><span class="id">${esc(h.id)}</span> · ${esc(it.name)} · ${esc(h.by)} · ${ago(h.time)}</small></div></li>`; }).join("") || "<li>No activity yet.</li>"}</ul>
-    </div>
-  </div>
-  <div class="sec"><h2>Where everything is</h2><a href="#labels">Print tags</a></div>
-  <div class="locs">${Object.entries(locs).sort((a,b) => b[1].n - a[1].n).map(([l, v]) => `<button class="loc" data-loc="${esc(l)}"><span class="n">${v.n}</span><b>${esc(l)}</b><div class="bar"><span style="width:${(v.n-v.f)/v.n*100}%;background:var(--ok)"></span><span style="width:${v.f/v.n*100}%;background:var(--bad)"></span></div></button>`).join("")}</div>
+  <div class="sec"><h2>Locations</h2><a href="#labels">Print tags</a></div>
+  <div class="rows">${Object.entries(locs).sort((a, b) => a[0].localeCompare(b[0])).map(([l, v]) => `<button class="row" data-loc="${esc(l)}"><div class="t"><b>${esc(l)}</b>${v.f ? `<small>${v.f} need attention</small>` : ""}</div><span class="r">${v.n}</span>${CHEV}</button>`).join("")}</div>
+  <div class="sec"><h2>Recent activity</h2></div>
+  <div class="rows"><ul class="feed">${feed.map(h => { const it = S.items[h.id] || {name:h.id}; return `<li><span class="when">${ago(h.time)}</span><div><a href="#${esc(h.id)}">${esc(h.detail)}</a><small>${esc(it.name)} · ${esc(h.by)}</small></div></li>`; }).join("") || "<li>No activity yet.</li>"}</ul></div>
   ${DEMO ? `<p class="note">Demo mode: changes are kept on this device only.</p>` : ""}`;
 }
 
@@ -257,7 +256,7 @@ function kitMatch(i){
 }
 function itemRow(i, extra = ""){
   const d = [pat(i), loler(i)].filter(Boolean).sort((a, b) => a.days - b.days)[0];
-  return `<a class="it" href="#${esc(i.id)}">${ico(i)}<div><b>${esc(i.name)}</b><small><span class="id">${esc(i.id)}</span> · ${esc(i.status === "out" ? i.holder : i.loc)}</small></div><div class="st">${pill(i.status)}${d && d.state !== "ok" ? `<br><small style="color:${COMPC[d.state]};font-weight:700">${d.state === "over" ? "Test overdue" : "Test due " + uk(d.date)}</small>` : ""}${extra}</div></a>`;
+  return `<a class="it" href="#${esc(i.id)}">${ico(i)}<div class="t"><b>${esc(i.name)}</b><small><span class="id">${esc(i.id)}</span> · ${esc(i.status === "out" ? i.holder : i.loc)}</small></div><div class="st">${pill(i.status)}${d && d.state !== "ok" ? `<small style="color:${COMPC[d.state]}">${d.state === "over" ? "Test overdue" : "Test due " + uk(d.date)}</small>` : ""}${extra}</div></a>`;
 }
 function vKit(){
   const list = items().filter(kitMatch), k = S.kit;
@@ -267,8 +266,8 @@ function vKit(){
   return `
   <div class="search"><input id="q" type="search" placeholder="Search ${items().length} items, tags, serials…" value="${esc(k.q)}" autocomplete="off" aria-label="Search kit" enterkeyhint="search">
   <div class="chips">${cats.map(c => `<button class="chip ${k.cat === c ? "on" : ""}" data-cat="${c}">${c === "ALL" ? "All" : CATS[c][0]}</button>`).join("")}</div></div>
-  ${k.loc || k.f ? `<div class="alert" style="margin:8px 0"><div><b>${esc(k.loc || fname[k.f])}</b><small>${list.length} item${list.length === 1 ? "" : "s"}</small></div><span style="margin-left:auto;display:flex;gap:8px">${canAudit ? `<button class="btn pri" id="auditGo">Audit</button>` : ""}<button class="btn" id="clrF">Clear</button></span></div>` : ""}
-  <div class="sec" style="margin-top:12px"><h2>${list.length} item${list.length === 1 ? "" : "s"}</h2><button id="addItem">+ Add item</button></div>
+  ${k.loc || k.f ? `<div class="rows" style="margin-top:8px"><div class="row"><div class="t"><b>${esc(k.loc || fname[k.f])}</b><small>${list.length} item${list.length === 1 ? "" : "s"}</small></div><span style="margin-left:auto;display:flex;gap:8px">${canAudit ? `<button class="btn pri" id="auditGo">Audit room</button>` : ""}<button class="btn" id="clrF">Clear</button></span></div></div>` : ""}
+  <div class="sec" style="margin-top:16px"><h2>${list.length} item${list.length === 1 ? "" : "s"}</h2><button id="addItem">Add item</button></div>
   <div class="list">${list.slice(0, 400).map(i => itemRow(i)).join("") || `<p style="color:var(--mute)">Nothing matches.</p>`}</div>`;
 }
 
@@ -288,7 +287,7 @@ const IC = {
 const actBtn = (k, label, ic = k) => `<button class="act" data-act="${k}"><svg viewBox="0 0 24 24">${IC[ic]}</svg>${label}</button>`;
 function compRow(label, d, last){
   if (!d) return `<dt>${label}</dt><dd style="color:var(--mute)">Not required</dd>`;
-  return `<dt>${label}</dt><dd><b style="color:${COMPC[d.state]}">${d.never ? "Never tested" : d.state === "over" ? "Overdue" : d.state === "soon" ? "Due soon" : "In date"}</b>${d.never ? "" : ` · last ${uk(last)}, next ${uk(d.date)}`}</dd>`;
+  return `<dt>${label}</dt><dd><span class="status"><i class="dot" style="background:${COMPC[d.state]}"></i>${d.never ? "Never tested" : d.state === "over" ? "Overdue" : d.state === "soon" ? "Due soon" : "In date"}</span>${d.never ? "" : ` · last ${uk(last)}, next ${uk(d.date)}`}</dd>`;
 }
 function vItem(id){
   const i = S.items[id];
@@ -299,13 +298,13 @@ function vItem(id){
   const photo = i.faultPhoto ? `<img src="https://drive.google.com/thumbnail?id=${encodeURIComponent(i.faultPhoto)}&sz=w1200" alt="Fault photo" loading="lazy">` : "";
   return `
   <section class="ihead">
-    <div class="tagrow">${ico(i)}${pill(i.status)}<span>${esc(CATS[i.cat]?.[0] || i.cat)}</span></div>
-    <div class="id idbig">${esc(i.id)}</div>
+    <div class="idbig">${esc(i.id)}</div>
     <h1>${esc(i.name)}</h1>
     <div class="meta">${esc([i.make, i.model].filter(Boolean).join(" "))}${i.serial ? ` · S/N ${esc(i.serial)}` : ""}</div>
+    <div class="tagrow">${pill(i.status)}<span>·</span><span>${esc(CATS[i.cat]?.[0] || i.cat)}</span></div>
     <div class="stat"><div><small>Now</small><b>${esc(i.status === "out" ? i.holder : i.loc)}</b></div><div><small>Home</small><b>${esc(i.home || "—")}</b></div><div><small>Last touched</small><b>${ago(i.updatedAt || h[0]?.time)}</b></div></div>
   </section>
-  ${i.faultText ? `<div class="faultbox"><b style="color:var(--bad)">Fault reported ${ago(i.faultAt)}${i.faultBy ? " by " + esc(i.faultBy) : ""}</b><div>${esc(i.faultText)}</div>${photo}</div>` : ""}
+  ${i.faultText ? `<div class="faultbox"><b>Fault</b> · <span style="color:var(--mute)">${ago(i.faultAt)}${i.faultBy ? ", " + esc(i.faultBy) : ""}</span><div>${esc(i.faultText)}</div>${photo}</div>` : ""}
   <div class="acts">
     ${i.status === "out" ? actBtn("in", "Check in") : actBtn("out", "Check out")}
     ${actBtn("move", "Move")}
@@ -314,18 +313,16 @@ function vItem(id){
     ${+i.lolerEvery ? actBtn("loler", "LOLER passed") : ""}
     ${i.status === "missing" ? actBtn("found", "Found it", "move") : ""}
     ${actBtn("edit", "Edit")}
-    ${actBtn("print", "Print tag")}
-    ${actBtn("barcode", i.barcode ? "Barcode linked" : "Link barcode", "link")}
   </div>
   <div class="grid2">
-    <div class="card"><h2>Details</h2><dl class="kv">
+    <div class="card pad"><h2>Details</h2><dl class="kv">
       ${compRow("PAT", pat(i), i.patLast)}${compRow("LOLER", loler(i), i.lolerLast)}
       ${i.barcode ? `<dt>Barcode</dt><dd>${esc(i.barcode)}</dd>` : ""}
       <dt>Value</dt><dd>${+i.value ? "£" + Number(i.value).toLocaleString("en-GB") : "—"}</dd>
       <dt>Notes</dt><dd>${esc(i.notes || "—")}</dd></dl>
-      <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><small style="color:var(--mute)">This item's tag. Any phone camera pointed at it lands on this page.</small></div>
+      <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><small style="color:var(--mute);font-size:13px">Item tag. Any phone camera pointed at it opens this page.</small><div class="links"><button data-act="print">Print tag</button><button data-act="barcode">${i.barcode ? "Change barcode" : "Link maker's barcode"}</button></div></div></div>
     </div>
-    <div class="card"><h2>History</h2><ul class="feed">${h.slice(0, 60).map(l => `<li><span class="ico" style="background:${ACT_COL[l.action] || "#64748b"}">${esc((l.action || "").slice(0,3).toUpperCase())}</span><div><b>${esc(l.detail)}</b><small>${esc(l.by)} · ${ukT(l.time)}</small></div></li>`).join("") || "<li>No history yet.</li>"}</ul></div>
+    <div class="card"><h2 style="padding:14px 14px 0">History</h2><ul class="feed">${h.slice(0, 60).map(l => `<li><div>${esc(l.detail)}<small>${esc(l.by)} · ${ukT(l.time)}</small></div></li>`).join("") || "<li>No history yet.</li>"}</ul></div>
   </div>`;
 }
 async function loadHist(id){
@@ -335,10 +332,10 @@ async function loadHist(id){
 
 function vShows(){
   const list = Object.values(S.shows).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-  return `<div class="sec"><h2>Shows & pull lists</h2><button id="newShow">+ New show</button></div>
-  ${list.map(sh => { const n = sh.items.length || 1, o = Object.keys(sh.out || {}).length, b = Object.keys(sh.back || {}).length;
-    return `<a class="show" href="#show-${esc(sh.id)}"><h3>${esc(sh.name)}</h3><small style="color:var(--mute)">${esc([sh.company, sh.dates, sh.items.length + " items"].filter(Boolean).join(" · "))}</small>
-    <div class="prog"><span>Loaded</span><div class="bar"><span style="width:${o/n*100}%;background:var(--acc)"></span></div><b>${o}/${sh.items.length}</b><span>Back</span><div class="bar"><span style="width:${b/n*100}%;background:var(--ok)"></span></div><b>${b}/${sh.items.length}</b></div></a>`; }).join("") || `<div class="card">No shows yet. Create one to build a pull list.</div>`}`;
+  return `<section class="page"><h1>Shows</h1><div class="meta">Pull lists, load-out and get-out</div></section><div class="sec"><h2>All shows</h2><button id="newShow">New show</button></div>
+  <div class="rows">${list.map(sh => { const n = sh.items.length || 1, o = Object.keys(sh.out || {}).length, b = Object.keys(sh.back || {}).length;
+    return `<a class="row" href="#show-${esc(sh.id)}"><div class="t"><b>${esc(sh.name)}</b><small>${esc([sh.company, sh.dates, sh.items.length + " items"].filter(Boolean).join(" · "))}</small>
+    <div class="prog"><span>Loaded</span><div class="bar"><span style="width:${o/n*100}%"></span></div><span>${o}/${sh.items.length}</span><span>Back</span><div class="bar"><span style="width:${b/n*100}%"></span></div><span>${b}/${sh.items.length}</span></div></div>${CHEV}</a>`; }).join("") || `<div class="row"><div class="t"><b>No shows yet</b><small>Create one to build a pull list</small></div></div>`}</div>`;
 }
 function vShow(id){
   const sh = S.shows[id]; if (!sh) return `<div class="card" style="margin-top:20px">Show not found.</div>`;
@@ -348,32 +345,32 @@ function vShow(id){
   const nOut = Object.keys(sh.out || {}).length, nBack = Object.keys(sh.back || {}).length;
   return `
   ${mode ? `<div class="modebar"><div><b>${mode === "out" ? "Loading out" : "Get-out: checking back in"}</b><small>${mode === "out" ? nOut : nBack}/${sh.items.length} · tap or scan</small></div><span class="sp"><button class="btn" data-scanctx>Scan</button><button class="btn ghost" id="endMode">Done</button></span></div>` : ""}
-  <section class="ihead"><h1 style="font-size:clamp(28px,7vw,44px);margin:0">${esc(sh.name)}</h1><div class="meta">${esc([sh.company, sh.dates].filter(Boolean).join(" · "))}</div>
+  <section class="ihead"><div class="idbig">Pull list</div><h1>${esc(sh.name)}</h1><div class="meta">${esc([sh.company, sh.dates].filter(Boolean).join(" · "))}</div>
   <div class="stat"><div><small>On list</small><b>${sh.items.length}</b></div><div><small>Loaded</small><b>${nOut}</b></div><div><small>Back</small><b>${nBack}</b></div></div></section>
   ${!mode ? `<div class="acts"><button class="act" data-mode="out"><svg viewBox="0 0 24 24">${IC.out}</svg>Load out</button><button class="act" data-mode="back"><svg viewBox="0 0 24 24">${IC.in}</svg>Get-out</button><button class="act" id="addToShow"><svg viewBox="0 0 24 24">${IC.plus}</svg>Add kit</button></div>` : ""}
-  ${notBack.length && nBack ? `<div class="faultbox" style="margin-top:0"><b style="color:var(--bad)">${notBack.length} still not back</b><div>${esc(notBack.map(m => m.id + " " + m.name).join(", "))}</div></div>` : ""}
+  ${notBack.length && nBack ? `<div class="faultbox" style="margin-top:0"><b>${notBack.length} still not back</b><div>${esc(notBack.map(m => m.id + " " + m.name).join(", "))}</div></div>` : ""}
   <div class="list" style="margin-top:12px">${rows.map(r => {
     const on = mode === "back" ? !!sh.back?.[r.id] : !!sh.out?.[r.id];
-    return mode ? `<button class="it" data-tickshow="${esc(r.id)}">${ico(r)}<div><b>${esc(r.name)}</b><small><span class="id">${esc(r.id)}</span> · ${esc(r.loc)}</small></div><span class="st"><span class="tick ${on ? "on" : ""}">${on ? "✓" : ""}</span></span></button>`
-      : itemRow(r, sh.back?.[r.id] ? `<br><small style="color:var(--ok);font-weight:700">Back</small>` : sh.out?.[r.id] ? `<br><small style="color:var(--acc);font-weight:700">Loaded</small>` : "");
-  }).join("") || `<p style="color:var(--mute)">No kit on this list yet. Tap Add kit, or start Load out and scan things as they go in the van.</p>`}</div>`;
+    return mode ? `<button class="it" data-tickshow="${esc(r.id)}">${ico(r)}<div class="t"><b>${esc(r.name)}</b><small><span class="id">${esc(r.id)}</span> · ${esc(r.loc)}</small></div><span class="st"><span class="tick ${on ? "on" : ""}">${on ? "✓" : ""}</span></span></button>`
+      : itemRow(r, sh.back?.[r.id] ? `<small>Back</small>` : sh.out?.[r.id] ? `<small>Loaded</small>` : "");
+  }).join("") || `<div class="it"><div class="t"><b>No kit on this list yet</b><small>Tap Add kit, or start Load out and scan as it goes in the van</small></div></div>`}</div>`;
 }
 
 function vFaults(){
   const f = items().filter(i => i.faultText || i.status === "fault").sort((a, b) => (b.faultAt || "").localeCompare(a.faultAt || ""));
   const m = items().filter(i => i.status === "missing");
-  return `<div class="sec"><h2>${f.length} open fault${f.length === 1 ? "" : "s"}</h2></div>
-  <div class="list">${f.map(i => `<a class="it" href="#${esc(i.id)}">${ico(i)}<div><b>${esc(i.name)}</b><small><span class="id">${esc(i.id)}</span> · ${esc(i.faultText || "")}</small></div><div class="st"><small>${ago(i.faultAt)}</small><br><small>${esc(i.faultBy || "")}</small></div></a>`).join("") || `<div class="card"><b>No open faults.</b> Everything's working.</div>`}</div>
-  ${m.length ? `<div class="sec"><h2>${m.length} missing</h2></div><div class="list">${m.map(i => itemRow(i)).join("")}</div>` : ""}`;
+  return `<section class="page"><h1>Faults</h1><div class="meta">${f.length} open</div></section>
+  <div class="list">${f.map(i => `<a class="it" href="#${esc(i.id)}">${ico(i)}<div class="t"><b>${esc(i.name)}</b><small>${esc(i.faultText || "")}</small></div><div class="st"><small>${ago(i.faultAt)}</small><small>${esc(i.faultBy || "")}</small></div></a>`).join("") || `<div class="it"><div class="t"><b>No open faults</b></div></div>`}</div>
+  ${m.length ? `<div class="sec"><h2>Missing (${m.length})</h2></div><div class="list">${m.map(i => itemRow(i)).join("")}</div>` : ""}`;
 }
 
 function vAudit(){
   const a = S.ctx, exp = active().filter(i => i.loc === a.loc && i.status !== "out");
   const found = exp.filter(i => a.found[i.id]).length, strays = Object.keys(a.stray);
   return `<div class="modebar"><div><b>Auditing ${esc(a.loc)}</b><small>${found}/${exp.length} found${strays.length ? ` · ${strays.length} from elsewhere` : ""}</small></div><span class="sp"><button class="btn" data-scanctx>Scan</button></span></div>
-  <div class="bar" style="height:10px;margin:14px 0"><span style="width:${exp.length ? found/exp.length*100 : 0}%;background:var(--ok)"></span></div>
-  <div class="list">${exp.map(i => `<button class="it" data-tickaudit="${esc(i.id)}">${ico(i)}<div><b>${esc(i.name)}</b><small><span class="id">${esc(i.id)}</span></small></div><span class="st"><span class="tick ${a.found[i.id] ? "on" : ""}">${a.found[i.id] ? "✓" : ""}</span></span></button>`).join("")}
-  ${strays.map(id => S.items[id] ? `<div class="it">${ico(S.items[id])}<div><b>${esc(S.items[id].name)}</b><small>Found here, logged at ${esc(S.items[id].loc)}</small></div><span class="st">${pill("missing").replace("Missing", "Stray")}</span></div>` : "").join("")}</div>
+  <div class="bar" style="margin:14px 0"><span style="width:${exp.length ? found/exp.length*100 : 0}%;background:var(--ink)"></span></div>
+  <div class="list">${exp.map(i => `<button class="it" data-tickaudit="${esc(i.id)}">${ico(i)}<div class="t"><b>${esc(i.name)}</b><small><span class="id">${esc(i.id)}</span></small></div><span class="st"><span class="tick ${a.found[i.id] ? "on" : ""}">${a.found[i.id] ? "✓" : ""}</span></span></button>`).join("")}
+  ${strays.map(id => S.items[id] ? `<div class="it">${ico(S.items[id])}<div class="t"><b>${esc(S.items[id].name)}</b><small>Found here, logged at ${esc(S.items[id].loc)}</small></div><span class="st">${pill("missing").replace("Missing", "Stray")}</span></div>` : "").join("")}</div>
   <div class="stack" style="margin:18px 0"><button class="btn pri full" id="auditEnd">Finish audit</button><button class="btn full" id="auditCancel">Cancel</button></div>`;
 }
 
@@ -381,7 +378,7 @@ function vLabels(){
   const pick = S.labelCat;
   const list = S.labelIds ? S.labelIds.map(id => S.items[id]).filter(Boolean) : active().filter(i => pick === "ALL" || i.cat === pick);
   const cats = ["ALL", ...Object.keys(CATS).filter(c => items().some(i => i.cat === c))];
-  return `<div class="noprint"><div class="sec"><h2>Print tags</h2></div>
+  return `<div class="noprint"><section class="page"><h1>Print tags</h1></section>
   <div class="chips">${[["l21","Large · 21 per sheet"],["l65","Small · 65 per sheet"]].map(([k, l]) => `<button class="chip ${S.labelSize === k ? "on" : ""}" data-lsize="${k}">${l}</button>`).join("")}</div>
   ${S.labelIds ? `<p>${list.length} selected tag${list.length === 1 ? "" : "s"}. <button class="chip" id="lblAll">Show all</button></p>` : `<div class="chips">${cats.map(c => `<button class="chip ${pick === c ? "on" : ""}" data-lcat="${c}">${c === "ALL" ? "All" : CATS[c][0]}</button>`).join("")}</div>`}
   <p class="note">Large: Avery L7160 (63.5 × 38.1 mm). Small: L7651 (38.1 × 21.2 mm), for radio mic packs and small kit. Use polyester labels on anything that gets hot. Print at 100% scale, no fit-to-page.</p>
@@ -391,14 +388,14 @@ function vLabels(){
 
 function vMe(){
   const signed = !!S.me && (DEMO || tokenOk());
-  return `<div class="sec"><h2>You</h2></div>
-  <div class="card">${S.me ? `<div class="who">${S.me.picture ? `<img src="${esc(S.me.picture)}" alt="">` : `<span class="av">${esc((S.me.name || "?")[0])}</span>`}<div><b>${esc(S.me.name)}</b><br><small style="color:var(--mute)">${esc(S.me.email)}${S.me.admin ? " · admin" : ""}${signed ? "" : " · session expired"}</small></div></div>
+  return `<section class="page"><h1>Account</h1></section>
+  <div class="card pad">${S.me ? `<div class="who">${S.me.picture ? `<img src="${esc(S.me.picture)}" alt="">` : `<span class="av">${esc((S.me.name || "?")[0])}</span>`}<div><b>${esc(S.me.name)}</b><br><small style="color:var(--mute)">${esc(S.me.email)}${S.me.admin ? " · admin" : ""}${signed ? "" : " · session expired"}</small></div></div>
     <div class="stack" style="margin-top:14px">${signed ? "" : `<button class="btn pri full" id="doSignIn">Sign in again</button>`}<button class="btn full" id="signOut">Sign out</button></div>`
     : `<p style="margin-top:0">You can scan and look at anything. Sign in with your NK Google account to make changes.</p><button class="btn pri full" id="doSignIn">Sign in</button>`}</div>
   <div class="sec"><h2>Put it on your home screen</h2></div>
-  <div class="card"><b>iPhone:</b> open this page in Safari, tap Share, then <b>Add to Home Screen</b>.<br><b>Android:</b> Chrome menu ⋮, then <b>Install app</b>.<p class="note">It opens full screen like a normal app and works with no signal. Changes send when you're back in range.</p></div>
+  <div class="card pad"><b>iPhone:</b> open this page in Safari, tap Share, then <b>Add to Home Screen</b>.<br><b>Android:</b> Chrome menu ⋮, then <b>Install app</b>.<p class="note">It opens full screen like a normal app and works with no signal. Changes send when you're back in range.</p></div>
   <div class="sec"><h2>System</h2></div>
-  <div class="card"><dl class="kv">
+  <div class="card pad"><dl class="kv">
     <dt>Database</dt><dd>${DEMO ? "Demo (this device only)" : S.online ? "Connected" : "Offline"}</dd>
     <dt>Last sync</dt><dd>${S.lastSync ? S.lastSync.toLocaleTimeString("en-GB") : "—"}</dd>
     <dt>Waiting</dt><dd>${S.queue.length} change${S.queue.length === 1 ? "" : "s"}</dd>
@@ -545,7 +542,7 @@ async function sheetNewShow(){
 async function sheetAddToShow(sh){
   if (!await needAuth()) return;
   const sel = new Set(sh.items);
-  const rows = q => active().filter(i => !q || [i.id, i.name, i.model, CATS[i.cat]?.[0]].join(" ").toLowerCase().includes(q)).slice(0, 200).map(i => `<button class="it" data-pick="${esc(i.id)}">${ico(i)}<div><b>${esc(i.name)}</b><small class="id">${esc(i.id)}</small></div><span class="st"><span class="tick ${sel.has(i.id) ? "on" : ""}">${sel.has(i.id) ? "✓" : ""}</span></span></button>`).join("");
+  const rows = q => active().filter(i => !q || [i.id, i.name, i.model, CATS[i.cat]?.[0]].join(" ").toLowerCase().includes(q)).slice(0, 200).map(i => `<button class="it" data-pick="${esc(i.id)}">${ico(i)}<div class="t"><b>${esc(i.name)}</b><small class="id">${esc(i.id)}</small></div><span class="st"><span class="tick ${sel.has(i.id) ? "on" : ""}">${sel.has(i.id) ? "✓" : ""}</span></span></button>`).join("");
   openSheet(`<h3>Add kit to ${esc(sh.name)}</h3><div class="search" style="position:static;padding-top:0"><input id="pq" type="search" placeholder="Search kit" aria-label="Search kit"></div><div class="list" id="plist">${rows("")}</div><button class="btn pri full" id="pDone" style="margin-top:12px;position:sticky;bottom:0">Done</button>`, b => {
     b.querySelector("#pq").oninput = e => b.querySelector("#plist").innerHTML = rows(e.target.value.toLowerCase());
     b.querySelector("#plist").onclick = e => { const p = e.target.closest("[data-pick]"); if (!p) return; const id = p.dataset.pick; sel.has(id) ? sel.delete(id) : sel.add(id); const t = p.querySelector(".tick"); t.classList.toggle("on", sel.has(id)); t.textContent = sel.has(id) ? "✓" : ""; };
@@ -553,7 +550,7 @@ async function sheetAddToShow(sh){
   });
 }
 function sheetUnknown(code){
-  openSheet(`<h3>Unknown code</h3><p class="sub">That isn't on any item yet:</p><div class="card id" style="font-size:20px;word-break:break-all">${esc(code)}</div>
+  openSheet(`<h3>Unknown code</h3><p class="sub">That isn't on any item yet:</p><div class="card pad id" style="font-size:16px;word-break:break-all">${esc(code)}</div>
     <div class="stack" style="margin-top:14px"><button class="btn pri full" id="uNew">Add a new item with this code</button><button class="btn full" id="uLink">Link it to an existing item</button><button class="btn full" id="uScan">Scan something else</button></div>`, b => {
     const isTag = /^FT-/i.test(code);
     b.querySelector("#uNew").onclick = () => { closeSheet(); setTimeout(() => sheetEdit(null, true, isTag ? {id:code.toUpperCase()} : {barcode:code}), 280); };
@@ -563,7 +560,7 @@ function sheetUnknown(code){
 }
 async function sheetLink(code){
   if (!await needAuth()) return;
-  const rows = q => active().filter(i => !q || [i.id, i.name, i.model, i.serial].join(" ").toLowerCase().includes(q)).slice(0, 80).map(i => `<button class="it" data-link="${esc(i.id)}">${ico(i)}<div><b>${esc(i.name)}</b><small class="id">${esc(i.id)}</small></div></button>`).join("");
+  const rows = q => active().filter(i => !q || [i.id, i.name, i.model, i.serial].join(" ").toLowerCase().includes(q)).slice(0, 80).map(i => `<button class="it" data-link="${esc(i.id)}">${ico(i)}<div class="t"><b>${esc(i.name)}</b><small class="id">${esc(i.id)}</small></div></button>`).join("");
   openSheet(`<h3>Link ${esc(code)} to…</h3><div class="search" style="position:static;padding-top:0"><input id="lq" type="search" placeholder="Search kit"></div><div class="list" id="llist">${rows("")}</div>`, b => {
     b.querySelector("#lq").oninput = e => b.querySelector("#llist").innerHTML = rows(e.target.value.toLowerCase());
     b.querySelector("#llist").onclick = e => { const p = e.target.closest("[data-link]"); if (!p) return; update(p.dataset.link, {barcode:code}, "edit", "Barcode linked: " + code); closeSheet(); location.hash = p.dataset.link; toast("Linked. Scanning that barcode now opens this item"); };
@@ -671,7 +668,7 @@ $("#photoIn").addEventListener("change", async e => {
 function sheetType(ctx){
   openSheet(`<h3>Type a tag number</h3><label class="fld"><span>Tag, serial or barcode</span><input id="manual" placeholder="e.g. LX-0042 or 42" autocomplete="off" autocapitalize="characters" enterkeyhint="go"></label><div class="list" id="sugg"></div>`, b => {
     const m = b.querySelector("#manual"), sg = b.querySelector("#sugg");
-    m.oninput = () => { const q = m.value.trim().toUpperCase(); sg.innerHTML = q ? items().filter(i => i.id.includes(q) || i.id.endsWith("-" + q.padStart(4, "0")) || i.name.toUpperCase().includes(q) || (i.serial || "").toUpperCase().includes(q)).slice(0, 8).map(i => `<button class="it" data-hit="${esc(i.id)}">${ico(i)}<div><b class="id">${esc(i.id)}</b><small>${esc(i.name)}</small></div></button>`).join("") : ""; };
+    m.oninput = () => { const q = m.value.trim().toUpperCase(); sg.innerHTML = q ? items().filter(i => i.id.includes(q) || i.id.endsWith("-" + q.padStart(4, "0")) || i.name.toUpperCase().includes(q) || (i.serial || "").toUpperCase().includes(q)).slice(0, 8).map(i => `<button class="it" data-hit="${esc(i.id)}">${ico(i)}<div class="t"><b class="id">${esc(i.id)}</b><small>${esc(i.name)}</small></div></button>`).join("") : ""; };
     const go = id => { closeSheet(); if (ctx){ scanCtx = ctx; onDecoded(id); scanCtx = ctx.type === "pickBarcode" ? null : ctx; render(); } else location.hash = id; };
     m.onkeydown = e => { if (e.key === "Enter"){ const f = sg.querySelector("[data-hit]"); f ? go(f.dataset.hit) : m.value.trim() && (closeSheet(), ctx ? null : sheetUnknown(m.value.trim())); } };
     sg.onclick = e => { const h = e.target.closest("[data-hit]"); if (h) go(h.dataset.hit); };
