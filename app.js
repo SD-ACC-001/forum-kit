@@ -5,12 +5,17 @@
 const CFG = window.FK_CONFIG || {};
 const DEMO = !CFG.API_URL;
 const SITE = (CFG.SITE_URL || (location.origin + location.pathname)).replace(/#.*$/, "");
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 
 /* ---------------- reference data ---------------- */
 const CATS = {LX:["Lighting","#ff2d78"],SND:["Sound","#3d8bff"],RF:["Radio mics","#8b5cf6"],VID:["Video","#00a3c4"],RIG:["Rigging","#f97316"],PWR:["Power","#ca8a04"],COM:["Comms","#16b37a"],STG:["Staging","#a16207"],IT:["IT","#64748b"],FUR:["Furniture & props","#0d9488"]};
 const ST = {store:["In store","var(--mute)"],rig:["In rig","var(--info)"],out:["Checked out","var(--out)"],fault:["Fault","var(--bad)"],missing:["Missing","var(--warn)"],retired:["Retired","var(--line2)"]};
-const LOCS = ["Rig · FOH bar","Rig · LX1","Rig · LX2","Rig · LX3","Stage","Control room","RF rack","LX store","Sound store","Rigging store","Rehearsal room"];
+const LOCDEF = (CFG.LOCATIONS || []).filter(l => l && l.code && l.name).map(l => ({code:String(l.code).toUpperCase(), name:String(l.name)}));
+const LOCS = LOCDEF.map(l => l.name);
+const locByCode = c => LOCDEF.find(l => l.code === String(c || "").toUpperCase());
+const locByName = n => LOCDEF.find(l => l.name === n);
+const locUrl = code => SITE + "#loc-" + code;
+const locBar = code => "LOC-" + code;
 const ACT_COL = {fault:"#ff4d4d",fix:"#16b37a",out:"#8b5cf6",in:"#3d8bff",pat:"#ca8a04",loler:"#f97316",move:"#00a3c4",audit:"#0d9488",add:"#64748b",edit:"#64748b",show:"#ff2d78",import:"#64748b"};
 
 /* ---------------- tiny helpers ---------------- */
@@ -39,6 +44,19 @@ const statusForLoc = l => /^rig\b/i.test(l || "") ? "rig" : "store";
 function toast(t, ms = 2600){ const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), ms); }
 function qrSvg(text){ try { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createSvgTag({cellSize:4, margin:0, scalable:true}); } catch(e){ return ""; } }
 const tagUrl = id => SITE + "#" + id;
+/* Code 128 (set B) as SVG. Scales to any width; keep quiet zones on the label. */
+const C128 = "212222,222122,222221,121223,121322,131222,122213,122312,132212,221213,221312,231212,112232,122132,122231,113222,123122,123221,223211,221132,221231,213212,223112,312131,311222,321122,321221,312212,322112,322211,212123,212321,232121,111323,131123,131321,112313,132113,132311,211313,231113,231311,112133,112331,132131,113123,113321,133121,313121,211331,231131,213113,213311,213131,311123,311321,331121,312113,312311,332111,314111,221411,431111,111224,111422,121124,121421,141122,141221,112214,112412,122114,122411,142112,142211,241211,221114,413111,241112,134111,111242,121142,121241,114212,124112,124211,411212,421112,421211,212141,214121,412121,111143,111341,131141,114113,114311,411113,411311,113141,114131,311141,411131,211412,211214,211232,2331112".split(",");
+function barSvg(text, {h = 40, quiet = 10} = {}){
+  const s = String(text || "").replace(/[^\x20-\x7e]/g, "");
+  if (!s) return "";
+  const codes = [104, ...[...s].map(ch => ch.charCodeAt(0) - 32)];
+  const sum = codes.reduce((a, c, i) => a + c * (i || 1), 0) % 103;
+  const pats = [...codes, sum].map(c => C128[c]).concat(C128[106]);
+  let x = quiet, rects = "";
+  pats.forEach(p => [...p].forEach((w, k) => { w = +w; if (k % 2 === 0) rects += `M${x} 0h${w}v${h}h-${w}z`; x += w; }));
+  const W = x + quiet;
+  return `<svg class="bc" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges"><rect width="${W}" height="${h}" fill="#fff"/><path d="${rects}" fill="#000"/></svg>`;
+}
 const ico = it => `<span class="cat">${esc(it.cat || "—")}</span>`;
 const pill = st => `<span class="status"><i class="dot" style="background:${ST[st]?.[1] || "var(--mute)"}"></i>${esc(ST[st]?.[0] || st)}</span>`;
 const CHEV = `<svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>`;
@@ -50,7 +68,6 @@ const S = {
   queue: ls.get("fk_queue", []),
   kit: {cat:"ALL", loc:"", f:"", q:""},
   ctx: null,      // {type:'show', id, key:'out'|'back'} or {type:'audit', loc, found:{}, stray:{}}
-  labelCat: "ALL", labelSize: "l21", labelIds: null,
   hist: {}
 };
 const items = () => Object.values(S.items).sort((a,b) => a.id.localeCompare(b.id, "en", {numeric:true}));
@@ -238,8 +255,8 @@ function vHome(){
     <div class="compbar"><span style="width:${ok/tot*100}%;background:var(--ok)"></span><span style="width:${soon/tot*100}%;background:var(--warn)"></span><span style="width:${over/tot*100}%;background:var(--bad)"></span></div>
     <div class="legend"><span><i class="dot" style="background:var(--ok)"></i>${ok} in date</span><span><i class="dot" style="background:var(--warn)"></i>${soon} due in 30 days</span><span><i class="dot" style="background:var(--bad)"></i>${over} overdue</span></div>
   </div>
-  <div class="sec"><h2>Locations</h2><a href="#labels">Print tags</a></div>
-  <div class="rows">${Object.entries(locs).sort((a, b) => a[0].localeCompare(b[0])).map(([l, v]) => `<button class="row" data-loc="${esc(l)}"><div class="t"><b>${esc(l)}</b>${v.f ? `<small>${v.f} need attention</small>` : ""}</div><span class="r">${v.n}</span>${CHEV}</button>`).join("")}</div>
+  <div class="sec"><h2>Locations</h2><a href="#locs">All</a></div>
+  <div class="rows">${Object.entries(locs).sort((a, b) => a[0].localeCompare(b[0])).map(([l, v]) => { const L = locByName(l); return `<${L ? `a href="#loc-${esc(L.code)}"` : `button data-loc="${esc(l)}"`} class="row"><div class="t"><b>${esc(l)}</b>${v.f ? `<small>${v.f} need attention</small>` : ""}</div><span class="r">${v.n}</span>${CHEV}</${L ? "a" : "button"}>`; }).join("")}</div>
   <div class="sec"><h2>Recent activity</h2></div>
   <div class="rows"><ul class="feed">${feed.map(h => { const it = S.items[h.id] || {name:h.id}; return `<li><span class="when">${ago(h.time)}</span><div><a href="#${esc(h.id)}">${esc(h.detail)}</a><small>${esc(it.name)} · ${esc(h.by)}</small></div></li>`; }).join("") || "<li>No activity yet.</li>"}</ul></div>
   ${DEMO ? `<p class="note">Demo mode: changes are kept on this device only.</p>` : ""}`;
@@ -307,7 +324,7 @@ function vItem(id){
   ${i.faultText ? `<div class="faultbox"><b>Fault</b> · <span style="color:var(--mute)">${ago(i.faultAt)}${i.faultBy ? ", " + esc(i.faultBy) : ""}</span><div>${esc(i.faultText)}</div>${photo}</div>` : ""}
   <div class="acts">
     ${i.status === "out" ? actBtn("in", "Check in") : actBtn("out", "Check out")}
-    ${actBtn("move", "Move")}
+    ${actBtn("move", i.status === "out" ? "Check in to…" : "Place")}
     ${i.faultText ? actBtn("fix", "Mark fixed") : actBtn("fault", "Report fault")}
     ${+i.patEvery ? actBtn("pat", "PAT passed") : ""}
     ${+i.lolerEvery ? actBtn("loler", "LOLER passed") : ""}
@@ -320,7 +337,7 @@ function vItem(id){
       ${i.barcode ? `<dt>Barcode</dt><dd>${esc(i.barcode)}</dd>` : ""}
       <dt>Value</dt><dd>${+i.value ? "£" + Number(i.value).toLocaleString("en-GB") : "—"}</dd>
       <dt>Notes</dt><dd>${esc(i.notes || "—")}</dd></dl>
-      <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><small style="color:var(--mute);font-size:13px">Item tag. Any phone camera pointed at it opens this page.</small><div class="links"><button data-act="print">Print tag</button><button data-act="barcode">${i.barcode ? "Change barcode" : "Link maker's barcode"}</button></div></div></div>
+      <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><div class="bcmini">${barSvg(i.id)}</div><small style="color:var(--mute);font-size:13px">QR code and barcode both read as ${esc(i.id)}.</small><div class="links"><button data-act="print">Print tag</button><button data-act="barcode">${i.barcode ? "Change maker's barcode" : "Link maker's barcode"}</button></div></div></div>
     </div>
     <div class="card"><h2 style="padding:14px 14px 0">History</h2><ul class="feed">${h.slice(0, 60).map(l => `<li><div>${esc(l.detail)}<small>${esc(l.by)} · ${ukT(l.time)}</small></div></li>`).join("") || "<li>No history yet.</li>"}</ul></div>
   </div>`;
@@ -374,16 +391,84 @@ function vAudit(){
   <div class="stack" style="margin:18px 0"><button class="btn pri full" id="auditEnd">Finish audit</button><button class="btn full" id="auditCancel">Cancel</button></div>`;
 }
 
+const LSIZES = {
+  l21:{name:"A4 · 21 per sheet", note:"Avery L7160 (63.5 × 38.1 mm). Print at 100%, no fit-to-page.", sheet:true},
+  l65:{name:"A4 · 65 per sheet", note:"Avery L7651 (38.1 × 21.2 mm). QR and ID only, sized for radio mic packs and small kit.", sheet:true, small:true},
+  p62:{name:"Label printer · 62 × 29 mm", note:"Brother QL with DK-11209 labels, or 62 mm continuous tape cut at 29 mm.", w:62, h:29},
+  p57:{name:"Label printer · 57 × 32 mm", note:"Dymo LabelWriter 11354.", w:57, h:32},
+  p50:{name:"Label printer · 50 × 25 mm", note:"Zebra and most thermal label printers.", w:50, h:25},
+  t24:{name:"Tape · 24 mm", note:"Brother P-touch 24 mm laminated tape, 64 mm long. Best for kit that gets handled hard.", w:64, h:24}
+};
+S.lbl = Object.assign({kind:"items", size:"l21", bc:true, cat:"ALL", loc:"", q:"", sel:{}, only:false}, ls.get("fk_lbl", {}), {sel:{}, only:false, q:""});
+const saveLbl = () => ls.set("fk_lbl", {size:S.lbl.size, bc:S.lbl.bc});
+function labelHtml(x, size, bc){
+  const isLoc = !!x.code, small = LSIZES[size]?.small;
+  const qrText = isLoc ? locUrl(x.code) : tagUrl(x.id), barText = isLoc ? locBar(x.code) : x.id;
+  const title = isLoc ? x.name : x.id, sub = isLoc ? "LOCATION · " + x.code : x.name;
+  return `<div class="lab${isLoc ? " loc" : ""}"><div class="q">${qrSvg(qrText)}</div><div class="tx"><div class="id">${esc(title)}</div>${small ? "" : `<small>${esc(sub)}</small>${bc ? `<div class="bcw">${barSvg(barText, {h:30, quiet:6})}</div>` : ""}<em>${esc((CFG.VENUE || "").toUpperCase())}</em>`}</div></div>`;
+}
+function pageCss(){
+  const z = LSIZES[S.lbl.size] || LSIZES.l21;
+  let el = document.getElementById("pageCss"); if (!el){ el = document.createElement("style"); el.id = "pageCss"; document.head.appendChild(el); }
+  el.textContent = z.sheet ? "@media print{@page{size:A4;margin:0}}" : `@media print{@page{size:${z.w}mm ${z.h}mm;margin:0}}`;
+}
+function lblPool(){
+  const L = S.lbl;
+  if (L.kind === "locs") return LOCDEF.map(l => ({...l, n:active().filter(i => i.loc === l.name && i.status !== "out").length}));
+  return active().filter(i => (L.cat === "ALL" || i.cat === L.cat) && (!L.loc || i.loc === L.loc) && (!L.q || [i.id, i.name, i.serial, i.make, i.model].join(" ").toLowerCase().includes(L.q.toLowerCase())));
+}
+const lblKey = x => x.code ? "loc:" + x.code : x.id;
+function lblList(){
+  const L = S.lbl, pool = lblPool(), picked = pool.filter(x => L.sel[lblKey(x)]);
+  if (L.only) return Object.keys(L.sel).map(k => k.startsWith("loc:") ? locByCode(k.slice(4)) : S.items[k]).filter(Boolean);
+  return picked.length ? picked : pool;
+}
 function vLabels(){
-  const pick = S.labelCat;
-  const list = S.labelIds ? S.labelIds.map(id => S.items[id]).filter(Boolean) : active().filter(i => pick === "ALL" || i.cat === pick);
+  pageCss();
+  const L = S.lbl, z = LSIZES[L.size] || LSIZES.l21, list = lblList(), pool = lblPool(), nSel = pool.filter(x => L.sel[lblKey(x)]).length;
   const cats = ["ALL", ...Object.keys(CATS).filter(c => items().some(i => i.cat === c))];
-  return `<div class="noprint"><section class="page"><h1>Print tags</h1></section>
-  <div class="chips">${[["l21","Large · 21 per sheet"],["l65","Small · 65 per sheet"]].map(([k, l]) => `<button class="chip ${S.labelSize === k ? "on" : ""}" data-lsize="${k}">${l}</button>`).join("")}</div>
-  ${S.labelIds ? `<p>${list.length} selected tag${list.length === 1 ? "" : "s"}. <button class="chip" id="lblAll">Show all</button></p>` : `<div class="chips">${cats.map(c => `<button class="chip ${pick === c ? "on" : ""}" data-lcat="${c}">${c === "ALL" ? "All" : CATS[c][0]}</button>`).join("")}</div>`}
-  <p class="note">Large: Avery L7160 (63.5 × 38.1 mm). Small: L7651 (38.1 × 21.2 mm), for radio mic packs and small kit. Use polyester labels on anything that gets hot. Print at 100% scale, no fit-to-page.</p>
-  <button class="btn pri" id="printBtn" style="margin-top:8px">Print ${list.length} tag${list.length === 1 ? "" : "s"}</button></div>
-  <div class="sheetwrap"><div class="labels ${S.labelSize}">${list.map(i => `<div class="lab"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><div class="id">${esc(i.id)}</div><small>${esc(i.name)}</small><em>${esc((CFG.VENUE || "").toUpperCase())} · SCAN ME</em></div></div>`).join("")}</div></div>`;
+  const usedLocs = [...new Set(active().map(i => i.loc).filter(Boolean))].sort();
+  const what = L.only ? `${list.length === 1 ? (list[0].code ? list[0].name : list[0].id) : list.length + " tags"}` : nSel ? `${nSel} selected` : `all ${pool.length} shown`;
+  return `<div class="noprint"><section class="page"><h1>Print tags</h1><div class="meta">${list.length} tag${list.length === 1 ? "" : "s"} · ${esc(z.name)}</div></section>
+  <div class="sec"><h2>Label size</h2></div>
+  <div class="rows">${Object.entries(LSIZES).map(([k, v]) => `<button class="row" data-lsize="${k}"><div class="t"><b>${esc(v.name)}</b><small>${esc(v.note)}</small></div><span class="tick ${L.size === k ? "on" : ""}">${L.size === k ? "✓" : ""}</span></button>`).join("")}</div>
+  ${z.small ? "" : `<div class="chips" style="margin-top:10px"><button class="chip ${L.bc ? "on" : ""}" id="lblBc">Barcode ${L.bc ? "on" : "off"}</button></div>`}
+  ${L.only ? `<div class="rows" style="margin-top:14px"><div class="row"><div class="t"><b>Printing ${esc(what)}</b></div><span style="margin-left:auto"><button class="btn" id="lblMore">Choose more</button></span></div></div>` : `
+  <div class="sec"><h2>What to print</h2></div>
+  <div class="chips"><button class="chip ${L.kind === "items" ? "on" : ""}" data-lkind="items">Kit tags</button><button class="chip ${L.kind === "locs" ? "on" : ""}" data-lkind="locs">Location tags</button></div>
+  ${L.kind === "items" ? `<div class="search" style="margin-top:8px"><input id="lblQ" type="search" placeholder="Search to narrow down" value="${esc(L.q)}" autocomplete="off">
+    <div class="chips">${cats.map(c => `<button class="chip ${L.cat === c ? "on" : ""}" data-lcat="${c}">${c === "ALL" ? "All" : CATS[c][0]}</button>`).join("")}</div>
+    <div class="chips"><button class="chip ${!L.loc ? "on" : ""}" data-lloc="">Anywhere</button>${usedLocs.map(l => `<button class="chip ${L.loc === l ? "on" : ""}" data-lloc="${esc(l)}">${esc(l)}</button>`).join("")}</div></div>` : ""}
+  <div class="sec"><h2>${nSel ? nSel + " ticked" : "Tick tags, or print everything shown"}</h2><span style="display:flex;gap:14px"><button id="lblAllOn">Tick all</button>${nSel ? `<button id="lblNone">Clear</button>` : ""}</span></div>
+  <div class="list lblpick">${pool.slice(0, 500).map(x => { const k = lblKey(x); return `<button class="it" data-lsel="${esc(k)}"><div class="t"><b>${esc(x.code ? x.name : x.name)}</b><small><span class="id">${esc(x.code ? "LOC-" + x.code : x.id)}</span>${x.code ? ` · ${x.n} item${x.n === 1 ? "" : "s"} here` : " · " + esc(x.loc || "")}</small></div><span class="st"><span class="tick ${L.sel[k] ? "on" : ""}">${L.sel[k] ? "✓" : ""}</span></span></button>`; }).join("") || `<p style="color:var(--mute)">Nothing matches.</p>`}</div>`}
+  <div class="printbar"><button class="btn pri full" id="printBtn" ${list.length ? "" : "disabled"}>Print ${esc(what)}</button></div>
+  <div class="sec"><h2>Preview</h2></div></div>
+  <div class="sheetwrap"><div class="labels ${z.sheet ? L.size : "pl"}" ${z.sheet ? "" : `style="--w:${z.w}mm;--h:${z.h}mm"`}>${list.slice(0, 600).map(x => labelHtml(x, L.size, L.bc)).join("")}</div></div>`;
+}
+function vLocs(){
+  const all = active();
+  const extra = [...new Set(all.map(i => i.loc).filter(l => l && !locByName(l)))].sort();
+  return `<section class="page"><h1>Locations</h1><div class="meta">${LOCDEF.length} tagged locations${extra.length ? ` · ${extra.length} untagged` : ""}</div></section>
+  <div class="rows">${LOCDEF.map(l => { const here = all.filter(i => i.loc === l.name && i.status !== "out"); const f = here.filter(i => i.status === "fault" || i.status === "missing").length; return `<a class="row" href="#loc-${esc(l.code)}"><div class="t"><b>${esc(l.name)}</b><small><span class="id">LOC-${esc(l.code)}</span>${f ? ` · ${f} need attention` : ""}</small></div><span class="r">${here.length}</span>${CHEV}</a>`; }).join("")}</div>
+  ${extra.length ? `<div class="sec"><h2>Not on the list</h2></div><div class="rows">${extra.map(l => `<button class="row" data-loc="${esc(l)}"><div class="t"><b>${esc(l)}</b><small>Typed in by hand · no tag</small></div><span class="r">${all.filter(i => i.loc === l && i.status !== "out").length}</span>${CHEV}</button>`).join("")}</div>` : ""}
+  <div class="stack" style="margin-top:16px"><button class="btn pri full" id="placeAny">Place kit · scan location then items</button><button class="btn full" id="printLocs">Print all location tags</button></div>
+  <p class="note">This list is temporary. Names and codes are set in config.js; keep a code the same once its tag is up.</p>`;
+}
+function vLoc(code){
+  const L = locByCode(code);
+  if (!L) return `<section class="page"><h1>Unknown location</h1><div class="meta">LOC-${esc(code)} isn't on the list.</div></section><a class="btn full" href="#locs">All locations</a>`;
+  const here = active().filter(i => i.loc === L.name && i.status !== "out");
+  const home = active().filter(i => i.home === L.name && i.loc !== L.name);
+  return `<section class="ihead"><div class="idbig">LOC-${esc(L.code)}</div><h1>${esc(L.name)}</h1><div class="meta">${here.length} item${here.length === 1 ? "" : "s"} here${home.length ? ` · ${home.length} belong here but are elsewhere` : ""}</div></section>
+  <div class="acts">
+    <button class="act" id="placeHere" data-code="${esc(L.code)}"><svg viewBox="0 0 24 24">${IC.move}</svg>Place kit here</button>
+    <button class="act" id="auditHere" data-name="${esc(L.name)}"><svg viewBox="0 0 24 24">${IC.edit}</svg>Audit</button>
+    <button class="act" id="printLoc" data-code="${esc(L.code)}"><svg viewBox="0 0 24 24">${IC.print}</svg>Print tag</button>
+  </div>
+  <div class="sec"><h2>Here now</h2></div>
+  <div class="list">${here.map(i => itemRow(i)).join("") || `<p style="color:var(--mute)">Nothing logged here.</p>`}</div>
+  ${home.length ? `<div class="sec"><h2>Belongs here, currently elsewhere</h2></div><div class="list">${home.map(i => itemRow(i)).join("")}</div>` : ""}
+  <div class="qrmini" style="margin-top:18px"><div class="q">${qrSvg(locUrl(L.code))}</div><div><div class="bcmini">${barSvg(locBar(L.code))}</div><small style="color:var(--mute);font-size:13px">Location tag. Scan it while placing kit to drop everything into ${esc(L.name)}.</small></div></div>`;
 }
 
 function vMe(){
@@ -425,6 +510,8 @@ function render(){
   else if (r.startsWith("show-")) v.innerHTML = vShow(r.slice(5));
   else if (r === "faults") v.innerHTML = vFaults();
   else if (r === "labels") v.innerHTML = vLabels();
+  else if (r === "locs") v.innerHTML = vLocs();
+  else if (r.startsWith("loc-")) v.innerHTML = vLoc(r.slice(4));
   else if (r === "me") v.innerHTML = vMe();
   else v.innerHTML = vItem(r.toUpperCase());
   document.querySelectorAll(".tabs a").forEach(a => a.classList.toggle("on", a.dataset.t === r || (a.dataset.t === "kit" && /^FT-/i.test(r)) || (a.dataset.t === "shows" && r.startsWith("show-"))));
@@ -461,15 +548,30 @@ async function sheetOut(i){
       closeSheet(); toast(i.id + " checked out to " + holder);
     });
 }
+/* Place an item somewhere in the building. An item that was out is checked in at that spot. */
+function placeItem(i, l, makeHome){
+  const set = {loc:l}; if (makeHome) set.home = l;
+  let action = "move", d = (i.status === "missing" ? "Found, placed in " : "Placed in ") + l;
+  if (i.status === "out"){
+    set.status = i.faultText ? "fault" : statusForLoc(l); set.holder = ""; action = "in"; d = "Checked in to " + l + " from " + (i.holder || "out");
+    Object.values(S.shows).forEach(sh => { if (sh.out?.[i.id] && !sh.back?.[i.id]) queueOp({a:"tick", show:sh.id, key:"back", item:i.id, on:true}); });
+  } else if (["store","rig","missing"].includes(i.status)) set.status = statusForLoc(l);
+  update(i.id, set, action, d);
+  return d;
+}
 async function sheetMove(i){
   if (!await needAuth()) return;
-  openSheet(`<h3>Move ${esc(i.id)}</h3><p class="sub">${esc(i.name)}</p><label class="fld"><span>Now at</span><select id="mLoc">${locOpts(i.loc)}</select></label><label class="fld"><span>Or a new location</span><input id="mNew" placeholder="e.g. Dressing room 2"></label>
-  <label class="fld" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="mHome" style="width:24px;height:24px;min-height:0"><span style="margin:0;font-size:15px">Make this its home</span></label>
-  <button class="btn pri full" id="mGo">Move</button>`, b => b.querySelector("#mGo").onclick = () => {
-    const l = b.querySelector("#mNew").value.trim() || b.querySelector("#mLoc").value;
-    const set = {loc:l}; if (b.querySelector("#mHome").checked) set.home = l;
-    if (["store","rig","missing"].includes(i.status)) set.status = statusForLoc(l);
-    update(i.id, set, "move", "Moved to " + l); closeSheet(); toast("Moved to " + l);
+  const extra = allLocs().filter(l => !LOCS.includes(l));
+  openSheet(`<h3>Place ${esc(i.id)}</h3><p class="sub">${esc(i.name)} · ${i.status === "out" ? "out with " + esc(i.holder) : "now in " + esc(i.loc || "—")}</p>
+  <button class="btn pri full" id="mScan">Scan a location tag</button>
+  <div class="sec"><h2>Or pick one</h2></div>
+  <div class="rows" id="mList">${[...LOCS, ...extra].map(l => `<button class="row" data-place="${esc(l)}"><div class="t"><b>${esc(l)}</b>${l === i.home ? "<small>Home</small>" : ""}</div>${l === i.loc && i.status !== "out" ? `<span class="r">Here now</span>` : ""}${CHEV}</button>`).join("")}</div>
+  <label class="fld" style="margin-top:14px"><span>Somewhere else</span><input id="mNew" placeholder="e.g. Dressing room 2" autocomplete="off" enterkeyhint="done"></label>
+  <label class="fld" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="mHome" style="width:24px;height:24px;min-height:0"><span style="margin:0;font-size:15px">Make this its home</span></label>`, b => {
+    const go = l => { if (!l) return; const d = placeItem(i, l, b.querySelector("#mHome").checked); closeSheet(); toast(d); };
+    b.querySelector("#mList").onclick = e => { const r = e.target.closest("[data-place]"); if (r) go(r.dataset.place); };
+    b.querySelector("#mNew").onkeydown = e => { if (e.key === "Enter") go(e.target.value.trim()); };
+    b.querySelector("#mScan").onclick = () => { const home = b.querySelector("#mHome").checked; closeSheet(); setTimeout(() => openScanner({type:"pickLoc", cb: L => toast(placeItem(i, L.name, home))}), 280); };
   });
 }
 async function sheetFault(i){
@@ -579,6 +681,8 @@ function flash(kind){ const f = $("#flash"); f.style.background = kind === "bad"
 function scanCard(kind, title, sub){ const c = $("#scanCard"); c.className = "scancard " + (kind || ""); c.innerHTML = `<b>${esc(title)}</b><small>${esc(sub || "")}</small>`; }
 function resolve(code){
   const raw = String(code).trim();
+  const lm = raw.match(/(?:#loc-|^LOC-)([A-Z0-9-]+)\s*$/i);
+  if (lm){ const L = locByCode(lm[1]); return L ? {loc:L} : {id:null, code:raw, badLoc:lm[1].toUpperCase()}; }
   const m = raw.match(/#?(FT-[A-Z0-9]+-[A-Z0-9]+)/i);
   if (m) return {id:m[1].toUpperCase(), tag:true};
   const up = raw.toUpperCase();
@@ -590,6 +694,8 @@ function resolve(code){
 function modeLabel(){
   if (!scanCtx) return "Scan a tag";
   if (scanCtx.type === "pickBarcode") return "Scan the maker's barcode";
+  if (scanCtx.type === "pickLoc") return "Scan the location tag";
+  if (scanCtx.type === "place") return scanCtx.loc ? "Placing in · " + scanCtx.loc.name : "Place kit · scan a location tag";
   if (scanCtx.type === "audit") return "Audit · " + scanCtx.loc;
   if (scanCtx.type === "show"){ const sh = S.shows[scanCtx.id]; return (scanCtx.key === "out" ? "Load out · " : "Get-out · ") + (sh?.name || ""); }
   return "Scan a tag";
@@ -597,6 +703,7 @@ function modeLabel(){
 function scanCounter(){
   if (scanCtx?.type === "show"){ const sh = S.shows[scanCtx.id]; const n = Object.keys(sh?.[scanCtx.key] || {}).length; return `${n}/${sh?.items.length || 0} ${scanCtx.key === "out" ? "loaded" : "back"}`; }
   if (scanCtx?.type === "audit"){ const exp = active().filter(i => i.loc === scanCtx.loc && i.status !== "out"); return `${exp.filter(i => scanCtx.found[i.id]).length}/${exp.length} found`; }
+  if (scanCtx?.type === "place") return scanCtx.loc ? `${scanCtx.n || 0} placed in ${scanCtx.loc.name}` : "Scan a location tag first";
   return "";
 }
 async function onDecoded(text){
@@ -605,17 +712,36 @@ async function onDecoded(text){
   lastCode = text; lastAt = now;
   const r = resolve(text);
   if (scanCtx?.type === "pickBarcode"){ beep(); flash(); const cb = scanCtx.cb; closeScanner(); cb(text); return; }
+  if (scanCtx?.type === "pickLoc"){
+    if (!r.loc){ beep(false); flash("bad"); scanCard("bad", r.badLoc ? "Unknown location " + r.badLoc : "That's not a location tag", "Scan the tag on the wall or shelf"); return; }
+    beep(); flash(); const cb = scanCtx.cb; closeScanner(); cb(r.loc); return;
+  }
   if (!scanCtx){
-    scanBusy = true; beep(!!r.id); flash(r.id ? "" : "warn");
+    scanBusy = true; beep(!!(r.id || r.loc)); flash(r.id || r.loc ? "" : "warn");
     closeScanner();
+    if (r.loc){ location.hash = "loc-" + r.loc.code; scanBusy = false; return; }
+    if (r.badLoc){ toast("Location " + r.badLoc + " isn't on the list"); scanBusy = false; return; }
     if (r.id && S.items[r.id]){ location.hash = r.id; if (r.via) toast(`Matched by ${r.via}`); }
     else if (r.id) location.hash = r.id;
     else sheetUnknown(r.code);
     scanBusy = false; return;
   }
   // rapid modes: stay open
+  if (r.loc || r.badLoc){
+    if (scanCtx.type === "place" && r.loc){ scanCtx.loc = r.loc; scanCtx.n = 0; beep(); flash(); scanCard("good", "Location set · " + r.loc.name, "Now scan the kit going in here"); $("#scanMode").textContent = modeLabel(); return; }
+    beep(false); flash("warn"); scanCard("warn", r.loc ? "That's a location tag" : "Unknown location " + r.badLoc, "Scan the item's tag"); return;
+  }
+  if (scanCtx.type === "place" && !scanCtx.loc){ beep(false); flash("warn"); scanCard("warn", "Scan a location tag first", "Then every item you scan is placed there"); return; }
   if (!r.id || !S.items[r.id]){ beep(false); flash("bad"); scanCard("bad", "Not in the database", text + " · add it from the Kit tab"); return; }
   const it = S.items[r.id];
+  if (scanCtx.type === "place"){
+    const L = scanCtx.loc;
+    if (it.loc === L.name && it.status !== "out" && it.status !== "missing"){ beep(); flash("warn"); scanCard("warn", "Already here · " + it.id, it.name + " · " + scanCounter()); return; }
+    const wasOut = it.status === "out"; placeItem(it, L.name); scanCtx.n = (scanCtx.n || 0) + 1;
+    const bad = !!it.faultText; beep(!bad); flash(bad ? "warn" : "");
+    scanCard(bad ? "warn" : "good", (wasOut ? "✓ Checked in · " : "✓ ") + it.id, (bad ? "Has a fault: " + it.faultText : it.name) + " · " + scanCounter());
+    $("#scanMode").textContent = modeLabel(); return;
+  }
   if (scanCtx.type === "show"){
     const sh = S.shows[scanCtx.id], key = scanCtx.key;
     if (sh[key]?.[it.id]){ beep(); flash("warn"); scanCard("warn", "Already ticked · " + it.id, it.name + " · " + scanCounter()); return; }
@@ -633,7 +759,7 @@ async function onDecoded(text){
 }
 async function openScanner(ctx){
   scanCtx = ctx || null;
-  if (ctx?.type === "show" || ctx?.type === "audit") if (!await needAuth()) return;
+  if (["show","audit","place","pickLoc"].includes(ctx?.type)) if (!await needAuth()) return;
   try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch(e){}
   $("#scanner").hidden = false; document.body.style.overflow = "hidden";
   $("#scanMode").textContent = modeLabel();
@@ -652,8 +778,10 @@ async function closeScanner(){
   $("#scanner").hidden = true; document.body.style.overflow = "";
   const q = qr; qr = null; torchOn = false;
   if (q){ try { await q.stop(); } catch(e){} try { q.clear(); } catch(e){} }
-  const wasCtx = scanCtx; scanCtx = scanCtx?.type === "pickBarcode" ? null : scanCtx;
-  if (wasCtx && wasCtx.type !== "pickBarcode") render();
+  const wasCtx = scanCtx, oneOff = ["pickBarcode","pickLoc","place"].includes(scanCtx?.type);
+  scanCtx = oneOff ? null : scanCtx;
+  if (wasCtx?.type === "place" && wasCtx.n) toast(`${wasCtx.n} item${wasCtx.n > 1 ? "s" : ""} placed in ${wasCtx.loc.name}`);
+  if (wasCtx && wasCtx.type !== "pickBarcode" && wasCtx.type !== "pickLoc") render();
 }
 let torchOn = false;
 $("#scanTorch").onclick = async () => { try { torchOn = !torchOn; await qr.applyVideoConstraints({advanced:[{torch:torchOn}]}); } catch(e){ toast("Torch not available"); } };
@@ -669,7 +797,7 @@ function sheetType(ctx){
   openSheet(`<h3>Type a tag number</h3><label class="fld"><span>Tag, serial or barcode</span><input id="manual" placeholder="e.g. LX-0042 or 42" autocomplete="off" autocapitalize="characters" enterkeyhint="go"></label><div class="list" id="sugg"></div>`, b => {
     const m = b.querySelector("#manual"), sg = b.querySelector("#sugg");
     m.oninput = () => { const q = m.value.trim().toUpperCase(); sg.innerHTML = q ? items().filter(i => i.id.includes(q) || i.id.endsWith("-" + q.padStart(4, "0")) || i.name.toUpperCase().includes(q) || (i.serial || "").toUpperCase().includes(q)).slice(0, 8).map(i => `<button class="it" data-hit="${esc(i.id)}">${ico(i)}<div class="t"><b class="id">${esc(i.id)}</b><small>${esc(i.name)}</small></div></button>`).join("") : ""; };
-    const go = id => { closeSheet(); if (ctx){ scanCtx = ctx; onDecoded(id); scanCtx = ctx.type === "pickBarcode" ? null : ctx; render(); } else location.hash = id; };
+    const go = id => { closeSheet(); if (!ctx){ location.hash = id; return; } scanCtx = ctx; onDecoded(id); if (["pickBarcode","pickLoc","place"].includes(ctx.type)){ if (ctx.type === "place") toast($("#scanCard b")?.textContent || "Done"); scanCtx = null; } render(); };
     m.onkeydown = e => { if (e.key === "Enter"){ const f = sg.querySelector("[data-hit]"); f ? go(f.dataset.hit) : m.value.trim() && (closeSheet(), ctx ? null : sheetUnknown(m.value.trim())); } };
     sg.onclick = e => { const h = e.target.closest("[data-hit]"); if (h) go(h.dataset.hit); };
     setTimeout(() => m.focus(), 300);
@@ -701,15 +829,26 @@ document.addEventListener("click", async e => {
   if (t.dataset.filter){ S.kit = {cat:"ALL", loc:"", f:t.dataset.filter, q:""}; if (route() === "kit") render(); return; }
   if (t.dataset.loc){ S.kit = {cat:"ALL", loc:t.dataset.loc, f:"", q:""}; location.hash = "kit"; return; }
   if (t.dataset.cat){ S.kit.cat = t.dataset.cat; return render(); }
-  if (t.dataset.lcat){ S.labelCat = t.dataset.lcat; return render(); }
-  if (t.dataset.lsize){ S.labelSize = t.dataset.lsize; return render(); }
+  if (t.dataset.lcat){ S.lbl.cat = t.dataset.lcat; return render(); }
+  if (t.dataset.lsize){ S.lbl.size = t.dataset.lsize; saveLbl(); return render(); }
+  if (t.dataset.lkind){ S.lbl.kind = t.dataset.lkind; S.lbl.sel = {}; return render(); }
+  if (t.dataset.lloc !== undefined){ S.lbl.loc = t.dataset.lloc; return render(); }
+  if (t.dataset.lsel){ const k = t.dataset.lsel; S.lbl.sel[k] ? delete S.lbl.sel[k] : S.lbl.sel[k] = 1; return render(); }
   switch (t.id){
     case "clrF": S.kit.loc = ""; S.kit.f = ""; return render();
     case "addItem": return sheetEdit(null, true);
     case "claimTag": return sheetEdit(null, true, {id:t.dataset.id});
     case "newShow": return sheetNewShow();
     case "printBtn": return window.print();
-    case "lblAll": S.labelIds = null; return render();
+    case "lblBc": S.lbl.bc = !S.lbl.bc; saveLbl(); return render();
+    case "lblMore": S.lbl.only = false; return render();
+    case "lblAllOn": lblPool().forEach(x => S.lbl.sel[lblKey(x)] = 1); return render();
+    case "lblNone": S.lbl.sel = {}; return render();
+    case "printLocs": S.lbl.kind = "locs"; S.lbl.sel = {}; S.lbl.only = false; location.hash = "labels"; return;
+    case "printLoc": return printNow({["loc:" + t.dataset.code]:1});
+    case "placeHere": return openScanner({type:"place", loc:locByCode(t.dataset.code), n:0});
+    case "placeAny": return openScanner({type:"place", loc:null, n:0});
+    case "auditHere": if (!await needAuth()) return; S.kit.loc = t.dataset.name; S.ctx = {type:"audit", loc:t.dataset.name, found:{}, stray:{}}; scrollTo(0, 0); return render();
     case "flushNow": case "syncNow": flush(); refresh(); return toast("Syncing…");
     case "doSignIn": return signIn().then(render);
     case "signOut": S.me = null; ls.del("fk_me"); try { google.accounts.id.disableAutoSelect(); } catch(err){} paintMe(); toast("Signed out"); return render();
@@ -728,7 +867,7 @@ document.addEventListener("click", async e => {
     if (a === "move") return sheetMove(i);
     if (a === "fault") return sheetFault(i);
     if (a === "edit") return sheetEdit(i, false);
-    if (a === "print"){ S.labelIds = [i.id]; location.hash = "labels"; return; }
+    if (a === "print") return printNow({[i.id]:1});
     if (a === "barcode"){ if (!await needAuth()) return; return openScanner({type:"pickBarcode", cb: code => { const clash = items().find(x => x.barcode === code && x.id !== i.id); if (clash) return toast("That barcode is already on " + clash.id); update(i.id, {barcode:code}, "edit", "Barcode linked: " + code); toast("Barcode linked"); }}); }
     if (!await needAuth()) return;
     if (a === "in"){ const home = i.home || i.loc; update(i.id, {status:i.faultText ? "fault" : statusForLoc(home), holder:"", loc:home}, "in", "Checked in from " + (i.holder || "out")); Object.values(S.shows).forEach(sh => { if (sh.out?.[i.id] && !sh.back?.[i.id]) queueOp({a:"tick", show:sh.id, key:"back", item:i.id, on:true}); }); return toast("Back home: " + home); }
@@ -743,7 +882,9 @@ document.addEventListener("click", async e => {
   if (t.dataset.tickshow && sid && S.ctx?.type === "show"){ const k = S.ctx.key, on = !S.shows[sid][k]?.[t.dataset.tickshow]; return tickShow(sid, t.dataset.tickshow, k, on); }
   if (t.dataset.tickaudit && S.ctx?.type === "audit"){ const k = t.dataset.tickaudit; S.ctx.found[k] ? delete S.ctx.found[k] : S.ctx.found[k] = 1; return render(); }
 });
-document.addEventListener("input", e => { if (e.target.id === "q"){ S.kit.q = e.target.value; render(); } });
+document.addEventListener("input", e => { if (e.target.id === "q"){ S.kit.q = e.target.value; render(); } if (e.target.id === "lblQ"){ S.lbl.q = e.target.value; render(); const q = $("#lblQ"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
+/* One tap: jump to the print page with just these tags and open the print dialog. */
+function printNow(sel){ S.lbl.sel = sel; S.lbl.only = true; if (location.hash !== "#labels") location.hash = "labels"; else render(); setTimeout(() => window.print(), 450); }
 $("#sync").onclick = () => { flush(); refresh(); toast("Syncing…"); };
 
 /* ---------------- boot ---------------- */

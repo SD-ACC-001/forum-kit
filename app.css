@@ -153,7 +153,7 @@ h1,h2,h3{line-height:1.15;margin:0;font-weight:650;letter-spacing:-.01em}
 .kv dt{color:var(--mute)}
 .kv dd{margin:0}
 .card h2{font-size:13px;font-weight:600;color:var(--mute);margin-bottom:10px}
-.qrmini{display:flex;gap:14px;align-items:center;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.qrmini{display:flex;gap:14px;align-items:flex-start;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 .qrmini .q{width:84px;height:84px;background:#fff;border-radius:6px;padding:5px;flex:none;border:1px solid var(--line)}
 .qrmini .q svg{width:100%;height:100%;display:block}
 
@@ -205,28 +205,51 @@ h1,h2,h3{line-height:1.15;margin:0;font-weight:650;letter-spacing:-.01em}
 .flash.on{opacity:.18;transition:none}
 
 /* labels */
+.bcmini{background:#fff;border:1px solid var(--line);border-radius:6px;padding:6px 4px;max-width:240px;margin-bottom:6px}
+.bcmini svg{display:block;width:100%;height:38px}
+.printbar{position:sticky;bottom:calc(var(--tabh, 64px) + env(safe-area-inset-bottom) + 8px);margin-top:16px;z-index:5}
+.lblpick{max-height:none}
 .sheetwrap{background:#fff;color:#000;padding:16px;border-radius:var(--r);border:1px solid var(--line);margin-top:12px;overflow:auto}
 .labels{display:grid;width:max-content}
 .labels.l21{grid-template-columns:repeat(3,63.5mm);grid-auto-rows:38.1mm;column-gap:2.5mm}
 .labels.l65{grid-template-columns:repeat(5,38.1mm);grid-auto-rows:21.2mm;column-gap:0}
-.lab{border:1px dashed #ccc;display:flex;align-items:center;overflow:hidden;font-family:-apple-system,"Helvetica Neue",Arial,sans-serif;break-inside:avoid}
+.labels.pl{grid-template-columns:var(--w);grid-auto-rows:var(--h);row-gap:3mm}
+.lab{border:1px dashed #ccc;display:flex;align-items:center;overflow:hidden;font-family:-apple-system,"Helvetica Neue",Arial,sans-serif;break-inside:avoid;color:#000;background:#fff}
+.lab .tx{min-width:0;flex:1}
+.lab .q svg{width:100%;height:100%;display:block}
+.lab .bcw svg{display:block;width:100%;height:100%}
+.lab small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lab em{display:block;font-style:normal;letter-spacing:.04em;color:#444;white-space:nowrap;overflow:hidden}
+.lab .id{font-weight:650;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lab.loc .id{white-space:normal;line-height:1.1}
+/* A4 21-up */
 .l21 .lab{padding:2.5mm;gap:2.5mm}
-.l21 .lab .q{width:31mm;height:31mm;flex:none}
-.l21 .lab .id{font-size:11pt;font-weight:600;line-height:1.05;white-space:nowrap}
-.l21 .lab small{display:block;font-size:6.5pt;line-height:1.2;margin-top:1mm}
-.l21 .lab em{display:block;font-style:normal;font-size:5.5pt;letter-spacing:.04em;margin-top:1.5mm;color:#444}
+.l21 .lab .q{width:30mm;height:30mm;flex:none}
+.l21 .lab .id{font-size:10.5pt}
+.l21 .lab small{font-size:6.5pt;line-height:1.2;margin-top:.8mm}
+.l21 .lab .bcw{height:8mm;margin-top:1.5mm}
+.l21 .lab em{font-size:5pt;margin-top:1mm}
+/* A4 65-up */
 .l65 .lab{padding:1.2mm;gap:1.2mm}
 .l65 .lab .q{width:18mm;height:18mm;flex:none}
-.l65 .lab .id{font-size:7pt;font-weight:600;line-height:1.05;word-break:break-all}
-.l65 .lab small,.l65 .lab em{display:none}
-.lab .q svg{width:100%;height:100%;display:block}
+.l65 .lab .id{font-size:7pt;white-space:normal;word-break:break-all}
+/* label printers: one label per page, sized from --w / --h */
+.pl .lab{width:var(--w);height:var(--h);padding:1.5mm 2mm 1.5mm 1.5mm;gap:2mm}
+.pl .lab .q{height:calc(var(--h) - 3mm);width:calc(var(--h) - 3mm);flex:none}
+.pl .lab .id{font-size:calc(var(--h) * .16)}
+.pl .lab small{font-size:calc(var(--h) * .105);line-height:1.15;margin-top:.6mm}
+.pl .lab .bcw{height:calc(var(--h) * .3);margin-top:1.2mm}
+.pl .lab em{font-size:calc(var(--h) * .075);margin-top:.8mm}
 @media print{
   body{padding:0;background:#fff}
-  .top,.tabs,.noprint,.toast,.sheet,.scrim{display:none!important}
-  .wrap{padding:0;max-width:none}
-  .sheetwrap{padding:0;margin:0;border:0;border-radius:0}
+  .top,.tabs,.noprint,.toast,.sheet,.scrim,#scanner{display:none!important}
+  .wrap,main,#view{padding:0!important;margin:0!important;max-width:none!important}
+  .sheetwrap{padding:0;margin:0;border:0;border-radius:0;overflow:visible}
   .lab{border:0}
-  @page{size:A4;margin:0}
   .labels.l21{padding:15.1mm 0 0 7.2mm}
   .labels.l65{padding:10.7mm 0 0 9.9mm}
+  .labels.pl{display:block;row-gap:0}
+  .pl .lab{break-after:page;page-break-after:always}
+  .pl .lab:last-child{break-after:auto;page-break-after:auto}
 }
+

@@ -10,5 +10,20 @@ window.FK_CONFIG = {
   SITE_URL: "https://sd-acc-001.github.io/forum-kit/",
   // Link to the Google Sheet database (shown to signed-in crew)
   SHEET_URL: "https://docs.google.com/spreadsheets/d/1AXyKD8TgPOWQPFeo7u7tWYe_xK5qzhbPJEpys4Qe77k/edit",
-  VENUE: "The Forum Theatre"
+  VENUE: "The Forum Theatre",
+  // TEMPORARY location list. Each gets its own scannable tag. Codes: capitals, numbers and hyphens only.
+  // Change names freely; keep a code once its tag is printed and stuck up.
+  LOCATIONS: [
+    {code:"STAGE",   name:"Stage"},
+    {code:"FOH-BAR", name:"Rig · FOH bar"},
+    {code:"LX1",     name:"Rig · LX1"},
+    {code:"LX2",     name:"Rig · LX2"},
+    {code:"LX3",     name:"Rig · LX3"},
+    {code:"CTRL",    name:"Control room"},
+    {code:"RF",      name:"RF rack"},
+    {code:"LX-ST",   name:"LX store"},
+    {code:"SND-ST",  name:"Sound store"},
+    {code:"RIG-ST",  name:"Rigging store"},
+    {code:"REH",     name:"Rehearsal room"}
+  ]
 };

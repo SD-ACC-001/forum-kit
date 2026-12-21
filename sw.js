@@ -1,7 +1,7 @@
 /* Forum Kit service worker: keeps the app itself available with no signal. Data always comes live from the database. */
-const CACHE = "forumkit-v2";
+const CACHE = "forumkit-v3";
 const SHELL = ["./", "index.html", "app.css", "app.js", "config.js", "seed.json", "manifest.webmanifest",
-  "icon-192.png", "apple-touch-icon.png", "icon.svg",
+  "icons/icon-192.png", "icons/apple-touch-icon.png",
   "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js",
   "https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"];
 const LIBS = SHELL.filter(u => u.startsWith("https://"));
