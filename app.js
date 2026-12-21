@@ -5,7 +5,7 @@
 const CFG = window.FK_CONFIG || {};
 const DEMO = !CFG.API_URL;
 const SITE = (CFG.SITE_URL || (location.origin + location.pathname)).replace(/#.*$/, "");
-const VERSION = "1.3.2";
+const VERSION = "1.3.3";
 
 /* ---------------- reference data ---------------- */
 /* Departments and categories. Codes are printed on tags: add new ones freely, never rename a code in use. */
@@ -356,7 +356,7 @@ function vItem(id){
       ${compRow("PAT", pat(i), i.patLast)}${compRow("LOLER", loler(i), i.lolerLast)}
       <dt>Value</dt><dd>${+i.value ? "£" + Number(i.value).toLocaleString("en-GB") : "—"}</dd>
       <dt>Notes</dt><dd>${esc(i.notes || "—")}</dd></dl>
-      <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><div class="bcmini">${barSvg(i.id)}<div class="bcnum">${esc(i.id)}</div></div><small style="color:var(--mute);font-size:13px">QR code and barcode both read as ${esc(i.id)}.</small><div class="links"><button data-act="print">Print tag</button></div></div></div>
+      <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><div class="tagid">${esc(i.id)}</div><small style="color:var(--mute);font-size:13px">Scan with the app, or any phone camera.</small><div class="links"><button data-act="print">Print tag</button></div></div></div>
     </div>
     <div class="card"><h2 style="padding:14px 14px 0">History</h2><ul class="feed">${h.slice(0, 60).map(l => `<li><div>${esc(l.detail)}<small>${esc(l.by)} · ${ukT(l.time)}</small></div></li>`).join("") || "<li>No history yet.</li>"}</ul></div>
   </div>`;
@@ -486,7 +486,7 @@ function vLoc(code){
   <div class="sec"><h2>Here now</h2></div>
   <div class="list">${here.map(i => itemRow(i)).join("") || `<p style="color:var(--mute)">Nothing logged here.</p>`}</div>
   ${home.length ? `<div class="sec"><h2>Belongs here, currently elsewhere</h2></div><div class="list">${home.map(i => itemRow(i)).join("")}</div>` : ""}
-  <div class="qrmini" style="margin-top:18px"><div class="q">${qrSvg(locUrl(L.code))}</div><div><div class="bcmini">${barSvg(locBar(L.code))}<div class="bcnum">${esc(locBar(L.code))}</div></div><small style="color:var(--mute);font-size:13px">Location tag. Scan it while placing kit to drop everything into ${esc(L.name)}.</small></div></div>`;
+  <div class="qrmini" style="margin-top:18px"><div class="q">${qrSvg(locUrl(L.code))}</div><div><div class="tagid">${esc(locBar(L.code))}</div><small style="color:var(--mute);font-size:13px">Location tag. Scan it while placing kit to drop everything into ${esc(L.name)}.</small></div></div>`;
 }
 
 function vMe(){
