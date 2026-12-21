@@ -5,7 +5,7 @@
 const CFG = window.FK_CONFIG || {};
 const DEMO = !CFG.API_URL;
 const SITE = (CFG.SITE_URL || (location.origin + location.pathname)).replace(/#.*$/, "");
-const VERSION = "1.2.0";
+const VERSION = "1.2.1";
 
 /* ---------------- reference data ---------------- */
 const CATS = {LX:["Lighting","#ff2d78"],SND:["Sound","#3d8bff"],RF:["Radio mics","#8b5cf6"],VID:["Video","#00a3c4"],RIG:["Rigging","#f97316"],PWR:["Power","#ca8a04"],COM:["Comms","#16b37a"],STG:["Staging","#a16207"],IT:["IT","#64748b"],FUR:["Furniture & props","#0d9488"]};
@@ -337,7 +337,7 @@ function vItem(id){
       ${i.barcode ? `<dt>Barcode</dt><dd>${esc(i.barcode)}</dd>` : ""}
       <dt>Value</dt><dd>${+i.value ? "£" + Number(i.value).toLocaleString("en-GB") : "—"}</dd>
       <dt>Notes</dt><dd>${esc(i.notes || "—")}</dd></dl>
-      <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><div class="bcmini">${barSvg(i.id)}</div><small style="color:var(--mute);font-size:13px">QR code and barcode both read as ${esc(i.id)}.</small><div class="links"><button data-act="print">Print tag</button><button data-act="barcode">${i.barcode ? "Change maker's barcode" : "Link maker's barcode"}</button></div></div></div>
+      <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><div class="bcmini">${barSvg(i.id)}<div class="bcnum">${esc(i.id)}</div></div><small style="color:var(--mute);font-size:13px">QR code and barcode both read as ${esc(i.id)}.</small><div class="links"><button data-act="print">Print tag</button><button data-act="barcode">${i.barcode ? "Change maker's barcode" : "Link maker's barcode"}</button></div></div></div>
     </div>
     <div class="card"><h2 style="padding:14px 14px 0">History</h2><ul class="feed">${h.slice(0, 60).map(l => `<li><div>${esc(l.detail)}<small>${esc(l.by)} · ${ukT(l.time)}</small></div></li>`).join("") || "<li>No history yet.</li>"}</ul></div>
   </div>`;
@@ -405,7 +405,7 @@ function labelHtml(x, size, bc){
   const isLoc = !!x.code, small = LSIZES[size]?.small;
   const qrText = isLoc ? locUrl(x.code) : tagUrl(x.id), barText = isLoc ? locBar(x.code) : x.id;
   const title = isLoc ? x.name : x.id, sub = isLoc ? "LOCATION · " + x.code : x.name;
-  return `<div class="lab${isLoc ? " loc" : ""}"><div class="q">${qrSvg(qrText)}</div><div class="tx"><div class="id">${esc(title)}</div>${small ? "" : `<small>${esc(sub)}</small>${bc ? `<div class="bcw">${barSvg(barText, {h:30, quiet:6})}</div>` : ""}<em>${esc((CFG.VENUE || "").toUpperCase())}</em>`}</div></div>`;
+  return `<div class="lab${isLoc ? " loc" : ""}"><div class="q">${qrSvg(qrText)}</div><div class="tx"><div class="id">${esc(title)}</div>${small ? "" : `<small>${esc(sub)}</small>${bc ? `<div class="bcw">${barSvg(barText, {h:30, quiet:6})}</div><div class="bcnum">${esc(barText)}</div>` : ""}<em>${esc((CFG.VENUE || "").toUpperCase())}</em>`}</div></div>`;
 }
 function pageCss(){
   const z = LSIZES[S.lbl.size] || LSIZES.l21;
@@ -468,7 +468,7 @@ function vLoc(code){
   <div class="sec"><h2>Here now</h2></div>
   <div class="list">${here.map(i => itemRow(i)).join("") || `<p style="color:var(--mute)">Nothing logged here.</p>`}</div>
   ${home.length ? `<div class="sec"><h2>Belongs here, currently elsewhere</h2></div><div class="list">${home.map(i => itemRow(i)).join("")}</div>` : ""}
-  <div class="qrmini" style="margin-top:18px"><div class="q">${qrSvg(locUrl(L.code))}</div><div><div class="bcmini">${barSvg(locBar(L.code))}</div><small style="color:var(--mute);font-size:13px">Location tag. Scan it while placing kit to drop everything into ${esc(L.name)}.</small></div></div>`;
+  <div class="qrmini" style="margin-top:18px"><div class="q">${qrSvg(locUrl(L.code))}</div><div><div class="bcmini">${barSvg(locBar(L.code))}<div class="bcnum">${esc(locBar(L.code))}</div></div><small style="color:var(--mute);font-size:13px">Location tag. Scan it while placing kit to drop everything into ${esc(L.name)}.</small></div></div>`;
 }
 
 function vMe(){
