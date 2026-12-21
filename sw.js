@@ -1,5 +1,5 @@
 /* Forum Kit service worker: keeps the app itself available with no signal. Data always comes live from the database. */
-const CACHE = "forumkit-v7";
+const CACHE = "forumkit-v8";
 const SHELL = ["./", "index.html", "app.css", "app.js", "config.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "apple-touch-icon.png",
   "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js",
   "https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"];
@@ -14,5 +14,5 @@ self.addEventListener("fetch", e => {
   if (u.origin !== location.origin) return;  // API, Google sign-in: straight to network
   // network first, skipping the browser's own cache, so crew always get the newest app when they have signal
   e.respondWith(fetch(e.request, {cache: "no-cache"}).then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r; })
-    .catch(() => caches.match(e.request).then(r => r || caches.match("index.html"))));
+    .catch(() => caches.match(e.request, {ignoreSearch:true}).then(r => r || caches.match("index.html"))));
 });
