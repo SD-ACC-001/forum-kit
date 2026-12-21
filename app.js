@@ -5,10 +5,31 @@
 const CFG = window.FK_CONFIG || {};
 const DEMO = !CFG.API_URL;
 const SITE = (CFG.SITE_URL || (location.origin + location.pathname)).replace(/#.*$/, "");
-const VERSION = "1.2.1";
+const VERSION = "1.3.0";
 
 /* ---------------- reference data ---------------- */
-const CATS = {LX:["Lighting","#ff2d78"],SND:["Sound","#3d8bff"],RF:["Radio mics","#8b5cf6"],VID:["Video","#00a3c4"],RIG:["Rigging","#f97316"],PWR:["Power","#ca8a04"],COM:["Comms","#16b37a"],STG:["Staging","#a16207"],IT:["IT","#64748b"],FUR:["Furniture & props","#0d9488"]};
+/* Departments and categories. Codes are printed on tags: add new ones freely, never rename a code in use. */
+const DEPTS = [
+  ["TECH", "Technical", [["LX","Lighting"],["SND","Sound"],["RF","Radio mics"],["VID","Video"],["COM","Comms"],["PWR","Power & distro"],["RIG","Rigging"],["STG","Staging"]]],
+  ["IT", "IT & network", [["IT","Computers & devices"],["NET","Network"]]],
+  ["FOH", "Front of house", [["POS","Tills & card machines"],["FOH","Front of house"]]],
+  ["BAR", "Bar & café", [["BAR","Bar & café"]]],
+  ["BLD", "Building & safety", [["FAC","Facilities & tools"],["SAF","Safety equipment"]]],
+  ["PROD", "Production stock", [["PRP","Props"],["WAR","Wardrobe"],["FUR","Furniture"]]]
+];
+const CATS = Object.fromEntries(DEPTS.flatMap(([d, , cs]) => cs.map(([c, n]) => [c, [n, "", d]])));
+const deptOf = cat => CATS[cat]?.[2] || "";
+const DEPTNAME = Object.fromEntries(DEPTS.map(([d, n]) => [d, n]));
+/* dept chips, then the categories inside the chosen dept; dataset keys let the same block serve Kit and Labels */
+function catChips(st, dk, ck){
+  const used = new Set(items().map(i => i.cat));
+  const depts = DEPTS.filter(([d]) => [...used].some(c => deptOf(c) === d));
+  let h = depts.length > 1 ? `<div class="chips">${[["ALL","All"], ...depts.map(([d, n]) => [d, n])].map(([d, n]) => `<button class="chip ${(st.dept || "ALL") === d ? "on" : ""}" data-${dk}="${d}">${esc(n)}</button>`).join("")}</div>` : "";
+  const cats = Object.keys(CATS).filter(c => used.has(c) && (!st.dept || st.dept === "ALL" || deptOf(c) === st.dept));
+  if (cats.length > 1) h += `<div class="chips">${["ALL", ...cats].map(c => `<button class="chip ${st.cat === c ? "on" : ""}" data-${ck}="${c}">${c === "ALL" ? "All" : esc(CATS[c][0])}</button>`).join("")}</div>`;
+  return h;
+}
+const catOk = (st, i) => (st.cat === "ALL" || i.cat === st.cat) && (!st.dept || st.dept === "ALL" || deptOf(i.cat) === st.dept);
 const ST = {store:["In store","var(--mute)"],rig:["In rig","var(--info)"],out:["Checked out","var(--out)"],fault:["Fault","var(--bad)"],missing:["Missing","var(--warn)"],retired:["Retired","var(--line2)"]};
 const LOCDEF = (CFG.LOCATIONS || []).filter(l => l && l.code && l.name).map(l => ({code:String(l.code).toUpperCase(), name:String(l.name)}));
 const LOCS = LOCDEF.map(l => l.name);
@@ -66,7 +87,7 @@ const S = {
   items: {}, shows: {}, log: [], loaded: false, lastSync: null, online: navigator.onLine,
   me: ls.get("fk_me", null),
   queue: ls.get("fk_queue", []),
-  kit: {cat:"ALL", loc:"", f:"", q:""},
+  kit: {dept:"ALL", cat:"ALL", loc:"", f:"", q:""},
   ctx: null,      // {type:'show', id, key:'out'|'back'} or {type:'audit', loc, found:{}, stray:{}}
   hist: {}
 };
@@ -264,7 +285,7 @@ function vHome(){
 
 function kitMatch(i){
   const k = S.kit, q = k.q.toLowerCase().trim();
-  if (k.cat !== "ALL" && i.cat !== k.cat) return false;
+  if (!catOk(k, i)) return false;
   if (k.loc){ const l = i.status === "out" ? "Out: " + (i.holder || "?") : i.loc; if (l !== k.loc) return false; }
   if (k.f === "due" && ![pat(i), loler(i)].some(x => x && x.state !== "ok")) return false;
   if (k.f && k.f !== "due" && i.status !== k.f) return false;
@@ -278,11 +299,10 @@ function itemRow(i, extra = ""){
 function vKit(){
   const list = items().filter(kitMatch), k = S.kit;
   const fname = {due:"Tests due or overdue", out:"Checked out", rig:"In the rig", store:"In store", fault:"Faulty", missing:"Missing", retired:"Retired"};
-  const cats = ["ALL", ...Object.keys(CATS).filter(c => items().some(i => i.cat === c))];
   const canAudit = k.loc && !k.loc.startsWith("Out:");
   return `
   <div class="search"><input id="q" type="search" placeholder="Search ${items().length} items, tags, serials…" value="${esc(k.q)}" autocomplete="off" aria-label="Search kit" enterkeyhint="search">
-  <div class="chips">${cats.map(c => `<button class="chip ${k.cat === c ? "on" : ""}" data-cat="${c}">${c === "ALL" ? "All" : CATS[c][0]}</button>`).join("")}</div></div>
+  ${catChips(k, "dept", "cat")}</div>
   ${k.loc || k.f ? `<div class="rows" style="margin-top:8px"><div class="row"><div class="t"><b>${esc(k.loc || fname[k.f])}</b><small>${list.length} item${list.length === 1 ? "" : "s"}</small></div><span style="margin-left:auto;display:flex;gap:8px">${canAudit ? `<button class="btn pri" id="auditGo">Audit room</button>` : ""}<button class="btn" id="clrF">Clear</button></span></div></div>` : ""}
   <div class="sec" style="margin-top:16px"><h2>${list.length} item${list.length === 1 ? "" : "s"}</h2><button id="addItem">Add item</button></div>
   <div class="list">${list.slice(0, 400).map(i => itemRow(i)).join("") || `<p style="color:var(--mute)">Nothing matches.</p>`}</div>`;
@@ -318,7 +338,7 @@ function vItem(id){
     <div class="idbig">${esc(i.id)}</div>
     <h1>${esc(i.name)}</h1>
     <div class="meta">${esc([i.make, i.model].filter(Boolean).join(" "))}${i.serial ? ` · S/N ${esc(i.serial)}` : ""}</div>
-    <div class="tagrow">${pill(i.status)}<span>·</span><span>${esc(CATS[i.cat]?.[0] || i.cat)}</span></div>
+    <div class="tagrow">${pill(i.status)}<span>·</span><span>${esc(CATS[i.cat] ? DEPTNAME[deptOf(i.cat)] + " · " + CATS[i.cat][0] : i.cat)}</span></div>
     <div class="stat"><div><small>Now</small><b>${esc(i.status === "out" ? i.holder : i.loc)}</b></div><div><small>Home</small><b>${esc(i.home || "—")}</b></div><div><small>Last touched</small><b>${ago(i.updatedAt || h[0]?.time)}</b></div></div>
   </section>
   ${i.faultText ? `<div class="faultbox"><b>Fault</b> · <span style="color:var(--mute)">${ago(i.faultAt)}${i.faultBy ? ", " + esc(i.faultBy) : ""}</span><div>${esc(i.faultText)}</div>${photo}</div>` : ""}
@@ -415,7 +435,7 @@ function pageCss(){
 function lblPool(){
   const L = S.lbl;
   if (L.kind === "locs") return LOCDEF.map(l => ({...l, n:active().filter(i => i.loc === l.name && i.status !== "out").length}));
-  return active().filter(i => (L.cat === "ALL" || i.cat === L.cat) && (!L.loc || i.loc === L.loc) && (!L.q || [i.id, i.name, i.serial, i.make, i.model].join(" ").toLowerCase().includes(L.q.toLowerCase())));
+  return active().filter(i => catOk(L, i) && (!L.loc || i.loc === L.loc) && (!L.q || [i.id, i.name, i.serial, i.make, i.model].join(" ").toLowerCase().includes(L.q.toLowerCase())));
 }
 const lblKey = x => x.code ? "loc:" + x.code : x.id;
 function lblList(){
@@ -426,7 +446,6 @@ function lblList(){
 function vLabels(){
   pageCss();
   const L = S.lbl, z = LSIZES[L.size] || LSIZES.l21, list = lblList(), pool = lblPool(), nSel = pool.filter(x => L.sel[lblKey(x)]).length;
-  const cats = ["ALL", ...Object.keys(CATS).filter(c => items().some(i => i.cat === c))];
   const usedLocs = [...new Set(active().map(i => i.loc).filter(Boolean))].sort();
   const what = L.only ? `${list.length === 1 ? (list[0].code ? list[0].name : list[0].id) : list.length + " tags"}` : nSel ? `${nSel} selected` : `all ${pool.length} shown`;
   return `<div class="noprint"><section class="page"><h1>Print tags</h1><div class="meta">${list.length} tag${list.length === 1 ? "" : "s"} · ${esc(z.name)}</div></section>
@@ -437,7 +456,7 @@ function vLabels(){
   <div class="sec"><h2>What to print</h2></div>
   <div class="chips"><button class="chip ${L.kind === "items" ? "on" : ""}" data-lkind="items">Kit tags</button><button class="chip ${L.kind === "locs" ? "on" : ""}" data-lkind="locs">Location tags</button></div>
   ${L.kind === "items" ? `<div class="search" style="margin-top:8px"><input id="lblQ" type="search" placeholder="Search to narrow down" value="${esc(L.q)}" autocomplete="off">
-    <div class="chips">${cats.map(c => `<button class="chip ${L.cat === c ? "on" : ""}" data-lcat="${c}">${c === "ALL" ? "All" : CATS[c][0]}</button>`).join("")}</div>
+    ${catChips(L, "ldept", "lcat")}
     <div class="chips"><button class="chip ${!L.loc ? "on" : ""}" data-lloc="">Anywhere</button>${usedLocs.map(l => `<button class="chip ${L.loc === l ? "on" : ""}" data-lloc="${esc(l)}">${esc(l)}</button>`).join("")}</div></div>` : ""}
   <div class="sec"><h2>${nSel ? nSel + " ticked" : "Tick tags, or print everything shown"}</h2><span style="display:flex;gap:14px"><button id="lblAllOn">Tick all</button>${nSel ? `<button id="lblNone">Clear</button>` : ""}</span></div>
   <div class="list lblpick">${pool.slice(0, 500).map(x => { const k = lblKey(x); return `<button class="it" data-lsel="${esc(k)}"><div class="t"><b>${esc(x.code ? x.name : x.name)}</b><small><span class="id">${esc(x.code ? "LOC-" + x.code : x.id)}</span>${x.code ? ` · ${x.n} item${x.n === 1 ? "" : "s"} here` : " · " + esc(x.loc || "")}</small></div><span class="st"><span class="tick ${L.sel[k] ? "on" : ""}">${L.sel[k] ? "✓" : ""}</span></span></button>`; }).join("") || `<p style="color:var(--mute)">Nothing matches.</p>`}</div>`}
@@ -596,7 +615,7 @@ async function sheetEdit(i, isNew, preset = {}){
   if (!await needAuth()) return;
   const it = i || {id:"", cat:"LX", name:"", make:"", model:"", serial:"", barcode:"", loc:"LX store", home:"LX store", status:"store", patLast:"", patEvery:"12", lolerLast:"", lolerEvery:"", value:"", notes:"", ...preset};
   openSheet(`<h3>${isNew ? "Add item" : "Edit " + esc(it.id)}</h3>
-    <div class="row2"><label class="fld"><span>Category</span><select id="eCat" ${isNew ? "" : "disabled"}>${Object.entries(CATS).map(([k, v]) => `<option value="${k}" ${k === it.cat ? "selected" : ""}>${v[0]}</option>`).join("")}</select></label>
+    <div class="row2"><label class="fld"><span>Category</span><select id="eCat" ${isNew ? "" : "disabled"}>${DEPTS.map(([, dn, cs]) => `<optgroup label="${esc(dn)}">${cs.map(([k, n]) => `<option value="${k}" ${k === it.cat ? "selected" : ""}>${esc(n)} (${k})</option>`).join("")}</optgroup>`).join("")}${CATS[it.cat] ? "" : `<option value="${esc(it.cat)}" selected>${esc(it.cat)}</option>`}</select></label>
     <label class="fld"><span>Tag number</span><input id="eId" value="${esc(it.id)}" ${isNew ? "" : "disabled"} placeholder="Automatic" autocapitalize="characters"></label></div>
     <label class="fld"><span>Name</span><input id="eName" value="${esc(it.name)}" placeholder="e.g. Equinox 260ZR #7"></label>
     <div class="row2"><label class="fld"><span>Make</span><input id="eMake" value="${esc(it.make)}"></label><label class="fld"><span>Model</span><input id="eModel" value="${esc(it.model)}"></label></div>
@@ -826,9 +845,11 @@ document.addEventListener("click", async e => {
   const t = e.target.closest("button,a"); if (!t || t.closest("#scanner")) return;
   if (t.id === "scanTab") return openScanner(S.ctx || null);
   if (t.hasAttribute("data-scanctx")) return openScanner(S.ctx);
-  if (t.dataset.filter){ S.kit = {cat:"ALL", loc:"", f:t.dataset.filter, q:""}; if (route() === "kit") render(); return; }
-  if (t.dataset.loc){ S.kit = {cat:"ALL", loc:t.dataset.loc, f:"", q:""}; location.hash = "kit"; return; }
+  if (t.dataset.filter){ S.kit = {dept:"ALL", cat:"ALL", loc:"", f:t.dataset.filter, q:""}; if (route() === "kit") render(); return; }
+  if (t.dataset.loc){ S.kit = {dept:"ALL", cat:"ALL", loc:t.dataset.loc, f:"", q:""}; location.hash = "kit"; return; }
+  if (t.dataset.dept){ S.kit.dept = t.dataset.dept; S.kit.cat = "ALL"; return render(); }
   if (t.dataset.cat){ S.kit.cat = t.dataset.cat; return render(); }
+  if (t.dataset.ldept){ S.lbl.dept = t.dataset.ldept; S.lbl.cat = "ALL"; return render(); }
   if (t.dataset.lcat){ S.lbl.cat = t.dataset.lcat; return render(); }
   if (t.dataset.lsize){ S.lbl.size = t.dataset.lsize; saveLbl(); return render(); }
   if (t.dataset.lkind){ S.lbl.kind = t.dataset.lkind; S.lbl.sel = {}; return render(); }
