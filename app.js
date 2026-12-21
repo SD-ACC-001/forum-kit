@@ -5,7 +5,7 @@
 const CFG = window.FK_CONFIG || {};
 const DEMO = !CFG.API_URL;
 const SITE = (CFG.SITE_URL || (location.origin + location.pathname)).replace(/#.*$/, "");
-const VERSION = "1.3.0";
+const VERSION = "1.3.1";
 
 /* ---------------- reference data ---------------- */
 /* Departments and categories. Codes are printed on tags: add new ones freely, never rename a code in use. */
@@ -354,10 +354,9 @@ function vItem(id){
   <div class="grid2">
     <div class="card pad"><h2>Details</h2><dl class="kv">
       ${compRow("PAT", pat(i), i.patLast)}${compRow("LOLER", loler(i), i.lolerLast)}
-      ${i.barcode ? `<dt>Barcode</dt><dd>${esc(i.barcode)}</dd>` : ""}
       <dt>Value</dt><dd>${+i.value ? "£" + Number(i.value).toLocaleString("en-GB") : "—"}</dd>
       <dt>Notes</dt><dd>${esc(i.notes || "—")}</dd></dl>
-      <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><div class="bcmini">${barSvg(i.id)}<div class="bcnum">${esc(i.id)}</div></div><small style="color:var(--mute);font-size:13px">QR code and barcode both read as ${esc(i.id)}.</small><div class="links"><button data-act="print">Print tag</button><button data-act="barcode">${i.barcode ? "Change maker's barcode" : "Link maker's barcode"}</button></div></div></div>
+      <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><div class="bcmini">${barSvg(i.id)}<div class="bcnum">${esc(i.id)}</div></div><small style="color:var(--mute);font-size:13px">QR code and barcode both read as ${esc(i.id)}.</small><div class="links"><button data-act="print">Print tag</button></div></div></div>
     </div>
     <div class="card"><h2 style="padding:14px 14px 0">History</h2><ul class="feed">${h.slice(0, 60).map(l => `<li><div>${esc(l.detail)}<small>${esc(l.by)} · ${ukT(l.time)}</small></div></li>`).join("") || "<li>No history yet.</li>"}</ul></div>
   </div>`;
@@ -620,7 +619,6 @@ async function sheetEdit(i, isNew, preset = {}){
     <label class="fld"><span>Name</span><input id="eName" value="${esc(it.name)}" placeholder="e.g. Equinox 260ZR #7"></label>
     <div class="row2"><label class="fld"><span>Make</span><input id="eMake" value="${esc(it.make)}"></label><label class="fld"><span>Model</span><input id="eModel" value="${esc(it.model)}"></label></div>
     <div class="row2"><label class="fld"><span>Serial number</span><input id="eSer" value="${esc(it.serial)}"></label><label class="fld"><span>Value £</span><input id="eVal" inputmode="decimal" value="${esc(it.value)}"></label></div>
-    <label class="fld"><span>Maker's barcode (optional)</span><div class="inrow"><input id="eBar" value="${esc(it.barcode)}" placeholder="Scan the barcode on the unit"><button class="btn" id="eScan" type="button">Scan</button></div></label>
     <label class="fld"><span>Home location</span><select id="eLoc">${locOpts(it.home || it.loc)}</select></label>
     <div class="row2"><label class="fld"><span>PAT</span><select id="ePatE">${everyOpts(it.patEvery)}</select></label><label class="fld"><span>Last PAT</span><input type="date" id="ePat" value="${esc(it.patLast)}"></label></div>
     <div class="row2"><label class="fld"><span>LOLER</span><select id="eLolE">${everyOpts(it.lolerEvery)}</select></label><label class="fld"><span>Last LOLER</span><input type="date" id="eLol" value="${esc(it.lolerLast)}"></label></div>
@@ -628,7 +626,6 @@ async function sheetEdit(i, isNew, preset = {}){
     <button class="btn pri full" id="eGo">${isNew ? "Add item" : "Save"}</button>
     ${!isNew ? `<button class="btn full" id="eRetire" style="margin-top:10px">${it.status === "retired" ? "Bring back into service" : "Retire item"}</button>` : ""}`, b => {
     const g = s => b.querySelector(s).value.trim();
-    b.querySelector("#eScan").onclick = () => openScanner({type:"pickBarcode", cb: code => { const el = $("#eBar"); if (el) el.value = code; }});
     b.querySelector("#eGo").onclick = () => {
       const cat = g("#eCat"); let id = it.id;
       if (isNew){
@@ -638,9 +635,8 @@ async function sheetEdit(i, isNew, preset = {}){
         if (S.items[id]) return toast(id + " is already in use");
       }
       if (!g("#eName")) return toast("Give it a name");
-      const bar = g("#eBar"); if (bar){ const clash = items().find(x => x.barcode === bar && x.id !== id); if (clash) return toast("That barcode is already on " + clash.id); }
       const home = g("#eLoc");
-      const set = {name:g("#eName"), make:g("#eMake"), model:g("#eModel"), serial:g("#eSer"), barcode:bar, value:g("#eVal"), notes:g("#eNotes"), home,
+      const set = {name:g("#eName"), make:g("#eMake"), model:g("#eModel"), serial:g("#eSer"), value:g("#eVal"), notes:g("#eNotes"), home,
         patEvery:g("#ePatE"), patLast:g("#ePat"), lolerEvery:g("#eLolE"), lolerLast:g("#eLol")};
       if (isNew){ Object.assign(set, {cat, loc:home, status:statusForLoc(home), holder:""}); queueOp({a:"update", id, create:true, set, log:{action:"add", detail:"Added to Forum Kit"}}); }
       else update(id, set, "edit", "Details edited");
@@ -672,10 +668,9 @@ async function sheetAddToShow(sh){
 }
 function sheetUnknown(code){
   openSheet(`<h3>Unknown code</h3><p class="sub">That isn't on any item yet:</p><div class="card pad id" style="font-size:16px;word-break:break-all">${esc(code)}</div>
-    <div class="stack" style="margin-top:14px"><button class="btn pri full" id="uNew">Add a new item with this code</button><button class="btn full" id="uLink">Link it to an existing item</button><button class="btn full" id="uScan">Scan something else</button></div>`, b => {
+    <div class="stack" style="margin-top:14px"><button class="btn pri full" id="uNew">Add a new item with this code</button><button class="btn full" id="uScan">Scan something else</button></div>`, b => {
     const isTag = /^FT-/i.test(code);
-    b.querySelector("#uNew").onclick = () => { closeSheet(); setTimeout(() => sheetEdit(null, true, isTag ? {id:code.toUpperCase()} : {barcode:code}), 280); };
-    b.querySelector("#uLink").onclick = () => sheetLink(code);
+    b.querySelector("#uNew").onclick = () => { closeSheet(); setTimeout(() => sheetEdit(null, true, isTag ? {id:code.toUpperCase()} : {}), 280); };
     b.querySelector("#uScan").onclick = () => { closeSheet(); openScanner(); };
   });
 }
