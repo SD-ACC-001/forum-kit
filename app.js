@@ -5,7 +5,7 @@
 const CFG = window.FK_CONFIG || {};
 const DEMO = !CFG.API_URL;
 const SITE = (CFG.SITE_URL || (location.origin + location.pathname)).replace(/#.*$/, "");
-const VERSION = "2.0.1";
+const VERSION = "2.1.0";
 
 /* ---------------- reference data ---------------- */
 /* Departments and categories. Codes are printed on tags: add new ones freely, never rename a code in use. */
@@ -185,6 +185,33 @@ function queueOp(op){
   S.queue.push(op); ls.set("fk_queue", S.queue); setSync(); render(); flush();
 }
 let flushing = false;
+const serKey = v => { const k = String(v ?? "").toUpperCase().replace(/[\s-]/g, ""); return /^(N\/?A|NONE|UNKNOWN|TBC|TBA|NOSERIAL|0+|\?+|X+)$/.test(k) ? "" : k; };
+function serialOwner(serial, exceptId){ const k = serKey(serial); return k ? items().find(i => i.id !== exceptId && serKey(i.serial) === k) : null; }
+function renameLocal(from, to){
+  S.queue.forEach(o => { if (o.id === from) o.id = to; if (o.item === from) o.item = to; });
+  ls.set("fk_queue", S.queue);
+  if (route() === from) location.hash = to;
+  toast(from + " was taken by someone else just now, so this one is " + to + ". Print its tag from here.", 6000);
+}
+function clashSheet(list, ops){
+  const opOf = x => ops.find(o => o.qid === x.qid);
+  const html = list.map((x, n) => {
+    const op = opOf(x) || {};
+    if (x.dup) return `<div class="faultbox"><b>Not added: that's already ${esc(x.dup.id)}</b><div>${esc(op.set?.name || x.id)} has serial ${esc(x.dup.serial)}, which belongs to <b>${esc(x.dup.name)}</b> (${esc(x.dup.id)}). One item, one record.</div><div style="display:flex;gap:8px;margin-top:10px"><a class="btn" href="#${esc(x.dup.id)}" data-close>Open ${esc(x.dup.id)}</a><button class="btn" data-fixser="${n}">Wrong serial? Fix it</button></div></div>`;
+    if (x.taken) return `<div class="faultbox"><b>Not added: ${esc(x.id)} is taken</b><div>${esc(x.error)}. Leave the tag number blank and the app picks the next free one.</div><div style="margin-top:10px"><button class="btn" data-retake="${n}">Add it with the next free number</button></div></div>`;
+    return `<div class="faultbox"><b>${esc(x.id)} was changed by ${esc(x.conflict[0].by || "someone else")} while you had it open</b>${x.conflict.map(c => `<div style="margin-top:6px"><b>${esc(c.k)}</b>: they set <b>${esc(c.theirs || "(blank)")}</b> · you entered <b>${esc(c.mine || "(blank)")}</b></div>`).join("")}<div style="display:flex;gap:8px;margin-top:10px"><button class="btn" data-close>Keep theirs</button><button class="btn pri" data-force="${n}">Use mine</button></div></div>`;
+  }).join("");
+  openSheet(`<h3>${list.length > 1 ? list.length + " changes need a decision" : "This needs a decision"}</h3>${html}`, b => b.onclick = e => {
+    const t = e.target.closest("[data-close],[data-force],[data-fixser],[data-retake]"); if (!t) return;
+    if (t.dataset.close !== undefined){ closeSheet(); return; }
+    const x = list[+(t.dataset.force ?? t.dataset.fixser ?? t.dataset.retake)], op = opOf(x);
+    if (!op) return closeSheet();
+    if (t.dataset.force !== undefined){ queueOp({...op, force:true, qid:undefined}); closeSheet(); toast("Your version saved"); }
+    else if (t.dataset.retake !== undefined){ queueOp({...op, autoId:true, qid:undefined}); closeSheet(); }
+    else { closeSheet(); setTimeout(() => sheetEdit(null, true, {...op.set, id:"", serial:op.set.serial}), 280); }
+    t.closest(".faultbox")?.remove();
+  });
+}
 async function flush(){
   if (flushing || !S.queue.length) return;
   if (!DEMO && !tokenOk()){ setSync(); return; }
@@ -195,10 +222,15 @@ async function flush(){
     if (r.auth === false){ S.me && (S.me.token = null); ls.set("fk_me", S.me); toast("Sign in again to send your changes"); flushing = false; return signIn(); }
     if (!r.ok) throw new Error(r.error);
     const done = new Set((r.results || []).map(x => x.qid || null));
-    const failed = (r.results || []).filter(x => !x.ok);
+    const res = r.results || [];
+    // server gave a new item a different tag number (the one picked was taken meanwhile)
+    res.filter(x => x.ok && x.renamed).forEach(x => renameLocal(x.renamed.from, x.renamed.to));
+    const special = res.filter(x => !x.ok && (x.dup || x.conflict || x.taken));
+    const failed = res.filter(x => !x.ok && !x.dup && !x.conflict && !x.taken);
     S.queue = S.queue.filter(o => !ops.find(p => p.qid === o.qid));
     ls.set("fk_queue", S.queue);
     if (failed.length) toast("Not saved: " + failed[0].error, 4000);
+    if (special.length) setTimeout(() => clashSheet(special, ops), 400);
     S.online = true; flushing = false; setSync();
     if (S.queue.length) return flush();
     refresh(true);
@@ -1143,7 +1175,8 @@ function vImport(){
     <div class="sec"><h2>Export</h2></div>
     <div class="stack"><button class="btn full" id="expItems">Download the whole kit list (CSV)</button><button class="btn full" id="expAll">Full backup of everything (JSON)</button>${CFG.SHEET_URL ? `<a class="btn full" href="${esc(CFG.SHEET_URL)}" target="_blank" rel="noopener">Open the Google Sheet</a>` : ""}</div>`;
   const head = I.rows[0], body = I.rows.slice(1), plan = importPlan();
-  return `<section class="page"><h1>Import</h1><div class="meta">${plural(body.length, "row")} read · ${plan.made} new · ${plan.changed} updates · ${plan.skip} skipped</div></section>
+  return `<section class="page"><h1>Import</h1><div class="meta">${plural(body.length, "row")} read · ${plan.made} new · ${plan.changed} updates · ${plan.skip} skipped${plan.dupInList ? ` (${plan.dupInList} repeated serial${plan.dupInList > 1 ? "s" : ""} in your list)` : ""}</div>
+  <p class="note" style="margin-top:4px">Anything whose serial is already in Forum Kit updates that item instead of being added again.</p></section>
   <div class="card pad"><b>2 · Match the columns</b>
   <div class="mapgrid">${head.map((h, n) => `<label><span>${esc(h || "Column " + (n + 1))}</span><small>${esc((body[0] || [])[n] || "")}</small><select data-imap="${n}">${IMPF.map(([k, l]) => `<option value="${k}" ${I.map[n] === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>`).join("")}</div></div>
   <div class="card pad" style="margin-top:12px"><b>3 · Defaults</b>
@@ -1157,8 +1190,11 @@ function vImport(){
 function importPlan(){
   const I = S.imp, body = I.rows.slice(1), next = {}, out = []; let skip = 0;
   const nextId = cat => { if (!(cat in next)) next[cat] = Math.max(0, ...items().filter(x => x.cat === cat).map(x => parseInt(x.id.split("-").pop(), 10) || 0)); next[cat]++; return `FT-${cat}-${String(next[cat]).padStart(4, "0")}`; };
+  const seenSer = new Set(); let dupInList = 0;
   body.forEach(r => {
     const it = {}; I.map.forEach((k, n) => { if (k && r[n] != null && String(r[n]).trim() !== "") it[k] = String(r[n]).trim(); });
+    const sk = serKey(it.serial);
+    if (sk){ if (seenSer.has(sk)){ dupInList++; skip++; return; } seenSer.add(sk); }
     if (!it.name && !it.id){ skip++; return; }
     if (it.cat) it.cat = guessCat(it.cat) || I.cat || guessCat(it.name); else it.cat = I.cat || guessCat(it.name);
     ["bought","returnDue","warranty","licence","patLast","lolerLast"].forEach(k => { if (it[k]) it[k] = normDate(it[k]); });
@@ -1167,18 +1203,20 @@ function importPlan(){
     if (it.qty) it.kind = "consumable";
     if (!it.home && I.loc) it.home = I.loc;
     let ex = null;
-    if (I.match){ if (it.id) ex = S.items[it.id.toUpperCase()]; if (!ex && it.serial) ex = items().find(x => x.serial && x.serial.toUpperCase() === it.serial.toUpperCase()); }
+    if (I.match && it.id) ex = S.items[it.id.toUpperCase()];
+    if (!ex && sk) ex = items().find(x => serKey(x.serial) === sk);
     if (ex){ it.id = ex.id; out.push({it, isNew:false}); return; }
     if (!it.cat){ skip++; return; }
     it.id = it.id ? it.id.toUpperCase() : nextId(it.cat);
-    if (S.items[it.id]){ skip++; return; }
+    if (S.items[it.id]) it.id = nextId(it.cat);
+    it._new = 1;
     if (!it.home) it.home = "";
     Object.assign(it, {loc:it.home, status:statusForLoc(it.home), name:it.name || it.id});
     if (!it.patEvery && ["LX","SND","VID","COM","PWR","IT","NET","POS","BAR","FAC"].includes(it.cat)) it.patEvery = "12";
     if (!it.lolerEvery && it.cat === "RIG") it.lolerEvery = "6";
     out.push({it, isNew:true});
   });
-  return {out, made:out.filter(x => x.isNew).length, changed:out.filter(x => !x.isNew).length, skip};
+  return {out, made:out.filter(x => x.isNew).length, changed:out.filter(x => !x.isNew).length, skip, dupInList};
 }
 function impRead(text){
   const rows = parseCsv(text); if (rows.length < 2) return toast("Need a header row and at least one row of kit");
@@ -1402,10 +1440,10 @@ async function sheetEdit(i, isNew, preset = {}){
     let kind = it.kind || "";
     b.querySelector("#eKind").onclick = e => { const c = e.target.closest("[data-ekind]"); if (!c) return; kind = c.dataset.ekind; b.querySelectorAll("[data-ekind]").forEach(x => x.classList.toggle("on", x === c)); b.querySelector("#eQty").hidden = kind !== "consumable"; if (kind === "consumable" && isNew){ b.querySelector("#ePatE").value = ""; } };
     b.querySelector("#eGo").onclick = () => {
-      const cat = g("#eCat"); let id = it.id;
+      const cat = g("#eCat"); let id = it.id, autoId = false;
       if (isNew){
         id = g("#eId").toUpperCase();
-        if (!id){ const nums = items().filter(x => x.cat === cat).map(x => parseInt(x.id.split("-").pop(), 10) || 0); id = `FT-${cat}-${String(Math.max(0, ...nums) + 1).padStart(4, "0")}`; }
+        if (!id){ autoId = true; const nums = items().filter(x => x.cat === cat).map(x => parseInt(x.id.split("-").pop(), 10) || 0); id = `FT-${cat}-${String(Math.max(0, ...nums) + 1).padStart(4, "0")}`; }
         if (!/^[A-Z0-9-]{3,40}$/.test(id)) return toast("Tag numbers use letters, numbers and hyphens");
         if (S.items[id]) return toast(id + " is already in use");
       }
@@ -1416,9 +1454,16 @@ async function sheetEdit(i, isNew, preset = {}){
         qty:g("#eQ"), qtyMin:g("#eQm"), unit:g("#eU"), own:g("#eOwn"), supplier:g("#eSup"), contract:g("#eCon"), returnDue:g("#eRet"), bought:g("#eBought"), warranty:g("#eWar"),
         host:g("#eHost"), ip:g("#eIp"), mac:g("#eMac").toUpperCase(), licence:g("#eLic"), parent:g("#ePar"), tags:g("#eTags")};
       if (set.parent && set.parent !== it.parent){ const c = S.items[set.parent]; if (c){ set.loc = c.loc; } }
-      if (isNew){ Object.assign(set, {cat, loc:set.loc || home, status:statusForLoc(home), holder:""}); queueOp({a:"update", id, create:true, set, log:{action:"add", detail:"Added to Forum Kit"}}); }
-      else update(id, set, "edit", "Details edited");
-      closeSheet(); if (isNew){ location.hash = id; toast(id + " created — print its tag from the item page"); } else toast("Saved");
+      const owner = serialOwner(set.serial, isNew ? null : id);
+      if (owner){ toast(`Serial ${set.serial} is already ${owner.id} (${owner.name}). One item, one record: open that one or fix the serial.`, 6000); b.querySelector("#eSer").focus(); return; }
+      if (isNew){ Object.assign(set, {cat, loc:set.loc || home, status:statusForLoc(home), holder:""}); queueOp({a:"update", id, create:true, autoId, set, log:{action:"add", detail:"Added to Forum Kit"}}); }
+      else {
+        const changed = Object.keys(set).filter(k => String(set[k] ?? "") !== String(it[k] ?? ""));
+        if (!changed.length){ closeSheet(); return toast("No changes"); }
+        const only = Object.fromEntries(changed.map(k => [k, set[k]])), base = Object.fromEntries(changed.map(k => [k, it[k] ?? ""]));
+        queueOp({a:"update", id, set:only, base, log:{action:"edit", detail:"Edited: " + changed.join(", ")}});
+      }
+      closeSheet(); if (isNew){ location.hash = id; toast(id + " created. Print its tag once it shows as saved."); } else toast("Saved");
     };
     b.querySelector("#eRetire")?.addEventListener("click", () => { const back = it.status === "retired"; update(it.id, {status: back ? statusForLoc(it.loc) : "retired"}, "edit", back ? "Back in service" : "Retired"); closeSheet(); });
   });
@@ -1769,5 +1814,5 @@ const cached = ls.get("fk_cache", null);
 if (cached && !DEMO){ ingest(cached); render(); }
 refresh(true).then(() => flush());
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
-window.FK = {S, resolve, onDecoded, openScanner, closeScanner};
+window.FK = {S, resolve, onDecoded, openScanner, closeScanner, clashSheet, renameLocal, importPlan};
 })();
