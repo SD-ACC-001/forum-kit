@@ -5,7 +5,7 @@
 const CFG = window.FK_CONFIG || {};
 const DEMO = !CFG.API_URL;
 const SITE = (CFG.SITE_URL || (location.origin + location.pathname)).replace(/#.*$/, "");
-const VERSION = "1.3.1";
+const VERSION = "1.3.2";
 
 /* ---------------- reference data ---------------- */
 /* Departments and categories. Codes are printed on tags: add new ones freely, never rename a code in use. */
@@ -418,8 +418,8 @@ const LSIZES = {
   p50:{name:"Label printer · 50 × 25 mm", note:"Zebra and most thermal label printers.", w:50, h:25},
   t24:{name:"Tape · 24 mm", note:"Brother P-touch 24 mm laminated tape, 64 mm long. Best for kit that gets handled hard.", w:64, h:24}
 };
-S.lbl = Object.assign({kind:"items", size:"l21", bc:true, cat:"ALL", loc:"", q:"", sel:{}, only:false}, ls.get("fk_lbl", {}), {sel:{}, only:false, q:""});
-const saveLbl = () => ls.set("fk_lbl", {size:S.lbl.size, bc:S.lbl.bc});
+S.lbl = Object.assign({kind:"items", size:"l21", bc:false, cat:"ALL", loc:"", q:"", sel:{}, only:false}, ls.get("fk_lbl2", {}), {sel:{}, only:false, q:""});
+const saveLbl = () => ls.set("fk_lbl2", {size:S.lbl.size, bc:S.lbl.bc});
 function labelHtml(x, size, bc){
   const isLoc = !!x.code, small = LSIZES[size]?.small;
   const qrText = isLoc ? locUrl(x.code) : tagUrl(x.id), barText = isLoc ? locBar(x.code) : x.id;
@@ -450,7 +450,7 @@ function vLabels(){
   return `<div class="noprint"><section class="page"><h1>Print tags</h1><div class="meta">${list.length} tag${list.length === 1 ? "" : "s"} · ${esc(z.name)}</div></section>
   <div class="sec"><h2>Label size</h2></div>
   <div class="rows">${Object.entries(LSIZES).map(([k, v]) => `<button class="row" data-lsize="${k}"><div class="t"><b>${esc(v.name)}</b><small>${esc(v.note)}</small></div><span class="tick ${L.size === k ? "on" : ""}">${L.size === k ? "✓" : ""}</span></button>`).join("")}</div>
-  ${z.small ? "" : `<div class="chips" style="margin-top:10px"><button class="chip ${L.bc ? "on" : ""}" id="lblBc">Barcode ${L.bc ? "on" : "off"}</button></div>`}
+  ${z.small ? "" : `<div class="chips" style="margin-top:10px"><button class="chip ${L.bc ? "on" : ""}" id="lblBc">${L.bc ? "Barcode on · tap to remove" : "Add a barcode too"}</button></div>`}
   ${L.only ? `<div class="rows" style="margin-top:14px"><div class="row"><div class="t"><b>Printing ${esc(what)}</b></div><span style="margin-left:auto"><button class="btn" id="lblMore">Choose more</button></span></div></div>` : `
   <div class="sec"><h2>What to print</h2></div>
   <div class="chips"><button class="chip ${L.kind === "items" ? "on" : ""}" data-lkind="items">Kit tags</button><button class="chip ${L.kind === "locs" ? "on" : ""}" data-lkind="locs">Location tags</button></div>
