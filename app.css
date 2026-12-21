@@ -239,7 +239,7 @@ h1,h2,h3{line-height:1.15;margin:0;font-weight:650;letter-spacing:-.01em}
 /* label printers: one label per page, sized from --w / --h */
 .pl .lab{width:var(--w);height:var(--h);padding:1.5mm 2mm 1.5mm 1.5mm;gap:2mm}
 .pl .lab .q{height:calc(var(--h) - 3mm);width:calc(var(--h) - 3mm);flex:none}
-.pl .lab .id{font-size:calc(var(--h) * .16)}
+.pl .lab .id{font-size:min(calc(var(--h) * .16), calc((var(--w) - var(--h) - 4mm) / 6.4))}
 .pl .lab small{font-size:calc(var(--h) * .105);line-height:1.15;margin-top:.6mm}
 .pl .lab .bcw{height:calc(var(--h) * .25);margin-top:1mm}
 .pl .lab .bcnum{font-size:calc(var(--h) * .085);margin-top:.4mm}
