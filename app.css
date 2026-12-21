@@ -257,3 +257,4 @@ h1,h2,h3{line-height:1.15;margin:0;font-weight:650;letter-spacing:-.01em}
   .pl .lab:last-child{break-after:auto;page-break-after:auto}
 }
 
+.qrmini .tagid{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:17px;font-weight:600;letter-spacing:.04em;margin:2px 0 6px}
