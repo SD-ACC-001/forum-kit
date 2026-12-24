@@ -1,5 +1,5 @@
 /* Forum Kit service worker: keeps the app itself available with no signal. Data always comes live from the database. */
-const CACHE = "forumkit-v9";
+const CACHE = "forumkit-v10";
 const SHELL = ["./", "index.html", "app.css", "app.js", "config.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "apple-touch-icon.png",
   "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js",
   "https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"];
