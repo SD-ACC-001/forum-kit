@@ -5,12 +5,12 @@
 const CFG = window.FK_CONFIG || {};
 const DEMO = !CFG.API_URL;
 const SITE = (CFG.SITE_URL || (location.origin + location.pathname)).replace(/#.*$/, "");
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 
 /* ---------------- reference data ---------------- */
 /* Departments and categories. Codes are printed on tags: add new ones freely, never rename a code in use. */
 const DEPTS = [
-  ["TECH", "Technical", [["LX","Lighting"],["SND","Sound"],["RF","Radio mics"],["VID","Video"],["COM","Comms"],["PWR","Power & distro"],["RIG","Rigging"],["STG","Staging"],["CAS","Cases & racks"]]],
+  ["TECH", "Technical", [["LX","Lighting"],["SND","Sound"],["RF","Radio mics"],["VID","Video"],["COM","Comms"],["PWR","Power & distro"],["RIG","Rigging"],["STG","Staging"],["DRP","Drapes & soft goods"],["CAS","Cases & racks"]]],
   ["IT", "IT & network", [["IT","Computers & devices"],["NET","Network"]]],
   ["FOH", "Front of house", [["POS","Tills & card machines"],["FOH","Front of house"]]],
   ["BAR", "Bar & café", [["BAR","Bar & café"]]],
@@ -32,10 +32,33 @@ function catChips(st, dk, ck){
 }
 const catOk = (st, i) => (st.cat === "ALL" || i.cat === st.cat) && (!st.dept || st.dept === "ALL" || deptOf(i.cat) === st.dept);
 const ST = {store:["In store","var(--mute)"],rig:["In rig","var(--info)"],out:["Checked out","var(--out)"],fault:["Fault","var(--bad)"],missing:["Missing","var(--warn)"],retired:["Retired","var(--line2)"]};
-const LOCDEF = (CFG.LOCATIONS || []).filter(l => l && l.code && l.name).map(l => ({code:String(l.code).toUpperCase(), name:String(l.name)}));
-const LOCS = LOCDEF.map(l => l.name);
+/* Places. The list in config.js is the starting set; places added in the app (and edits to the starting
+   ones) are saved as "place" records. A place can sit inside another: Sound store › Battery rack 1. */
+const CFGLOCS = (CFG.LOCATIONS || []).filter(l => l && l.code && l.name).map((l, n) => ({code:String(l.code).toUpperCase(), name:String(l.name), parent:"", hold:"", cfg:true, n}));
+const LOCDEF = [], LOCS = [];
+function rebuildLocs(){
+  const m = new Map(CFGLOCS.map(l => [l.code, {...l}]));
+  Object.values((typeof S !== "undefined" && S.docs?.place) || {}).forEach(p => {
+    const code = String(p.code || p.id || "").toUpperCase(); if (!code) return;
+    const base = m.get(code) || {code, cfg:false, n:999};
+    m.set(code, {...base, name:String(p.name || base.name || ""), parent:String(p.parent || "").toUpperCase(), hold:p.hold || "", hidden:!!p.hidden});
+  });
+  const all = [...m.values()].filter(l => !l.hidden && l.name);
+  all.forEach(l => { if (l.parent && (l.parent === l.code || !all.some(x => x.code === l.parent))) l.parent = ""; });
+  const out = [], seen = new Set();
+  const walk = (par, depth) => all.filter(l => l.parent === par).sort((a, b) => (a.n - b.n) || a.name.localeCompare(b.name)).forEach(l => { if (seen.has(l.code)) return; seen.add(l.code); out.push({...l, depth}); walk(l.code, depth + 1); });
+  walk("", 0);
+  all.filter(l => !seen.has(l.code)).forEach(l => out.push({...l, parent:"", depth:0}));
+  LOCDEF.length = 0; LOCDEF.push(...out); LOCS.length = 0; LOCS.push(...out.map(l => l.name));
+}
 const locByCode = c => LOCDEF.find(l => l.code === String(c || "").toUpperCase());
-const locByName = n => LOCDEF.find(l => l.name === n);
+const locByName = n => LOCDEF.find(l => l.name === n) || LOCDEF.find(l => l.name.toLowerCase() === String(n || "").toLowerCase());
+const locKids = code => LOCDEF.filter(l => l.parent === code);
+const locTree = code => [code, ...locKids(code).flatMap(k => locTree(k.code))];
+const locNamesUnder = code => locTree(code).map(c => locByCode(c)?.name).filter(Boolean);
+function locTrail(L){ const t = []; let x = L, g = 0; while (x && g++ < 20){ t.unshift(x); x = x.parent ? locByCode(x.parent) : null; } return t; }
+const locPath = name => { const L = locByName(name); return L && L.parent ? locTrail(L).map(x => x.name).join(" › ") : (name || ""); };
+const indent = d => d ? "\u00a0\u00a0\u00a0".repeat(d - 1) + "↳ " : "";
 const locUrl = code => SITE + "#loc-" + code;
 const locBar = code => "LOC-" + code;
 const ACT_COL = {fault:"#ff4d4d",fix:"#16b37a",out:"#8b5cf6",in:"#3d8bff",pat:"#ca8a04",loler:"#f97316",move:"#00a3c4",audit:"#0d9488",add:"#64748b",edit:"#64748b",show:"#ff2d78",import:"#64748b"};
@@ -61,6 +84,30 @@ function due(last, every){ every = +every; if (!every) return null; const l = pa
   const d = new Date(l); d.setMonth(d.getMonth() + every); const days = Math.round((d - today())/864e5);
   return {date: iso(d), days, state: days < 0 ? "over" : days <= 30 ? "soon" : "ok"}; }
 const pat = i => due(i.patLast, i.patEvery), loler = i => due(i.lolerLast, i.lolerEvery);
+/* Test types. PAT and LOLER are built in; any others (flame retardant on drapes, extinguisher service…) are
+   added in Testing and kept as a setting. Their dates live in the item's "tests" field as JSON. */
+const TEST_BUILTIN = [
+  {k:"pat", name:"PAT", short:"PAT", every:"12", lf:"patLast", ef:"patEvery", builtin:true},
+  {k:"loler", name:"LOLER inspection", short:"LOLER", every:"6", lf:"lolerLast", ef:"lolerEvery", builtin:true}
+];
+const TEST_DEFAULT = [{k:"fr", name:"Flame retardant", short:"FR", every:"12", cats:["DRP"], tip:"Drapes, blacks, borders, legs, gauzes, cloths and scenery. Log the treatment or certificate date and the certificate number."}];
+function TESTS(){ const x = S.docs?.setting?.tests?.list; return [...TEST_BUILTIN, ...(Array.isArray(x) ? x : TEST_DEFAULT).filter(t => t && t.k && !t.hidden)]; }
+const testByK = k => TESTS().find(t => t.k === k);
+function tjson(i){ try { const x = JSON.parse(i?.tests || "{}"); return x && typeof x === "object" ? x : {}; } catch(e){ return {}; } }
+const tLast = (i, T) => T.builtin ? i[T.lf] || "" : tjson(i)[T.k]?.l || "";
+const tEvery = (i, T) => T.builtin ? i[T.ef] || "" : tjson(i)[T.k]?.e || "";
+const tCert = (i, T) => T.builtin ? "" : tjson(i)[T.k]?.c || "";
+const tDue = (i, T) => due(tLast(i, T), tEvery(i, T));
+/* field changes that set a test's last date / interval / certificate, merged with the item's other tests */
+function tSet(i, T, v, base){
+  if (T.builtin){ const o = {}; if ("l" in v) o[T.lf] = v.l; if ("e" in v) o[T.ef] = v.e; return o; }
+  const all = base || tjson(i), cur = {...(all[T.k] || {})};
+  ["l", "e", "c"].forEach(k => { if (k in v) cur[k] = v[k]; });
+  if (!cur.l && !+cur.e && !cur.c) delete all[T.k]; else all[T.k] = cur;
+  return {tests:Object.keys(all).length ? JSON.stringify(all) : ""};
+}
+const dues = i => TESTS().map(T => tDue(i, T)).filter(Boolean);
+const duePairs = i => TESTS().map(T => [T, tDue(i, T)]).filter(x => x[1]);
 const COMPC = {over:"var(--bad)", soon:"var(--warn)", ok:"var(--ok)"};
 const statusForLoc = l => /^rig\b/i.test(l || "") ? "rig" : "store";
 function toast(t, ms = 2600){ const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), ms); }
@@ -102,6 +149,8 @@ function applyOp(st, op, byName){
     const id = op.id.toUpperCase();
     const cur = st.items[id] ? clone(st.items[id]) : {id};
     Object.entries(op.set || {}).forEach(([k, v]) => cur[k] = v == null ? "" : String(v));
+    Object.entries(op.inc || {}).forEach(([k, v]) => { if (k === "qty" || k === "qtyBad") cur[k] = String(Math.max(0, (Number(cur[k]) || 0) + (Number(v) || 0))); });
+    if ((Number(cur.qtyBad) || 0) > (Number(cur.qty) || 0)) cur.qtyBad = String(Number(cur.qty) || 0);
     if (op.set && op.set.faultText){ cur.faultBy = byName; cur.faultAt = op.set.faultAt || t; }
     cur.updatedAt = t; cur.updatedBy = byName;
     st.items[id] = cur;
@@ -119,6 +168,7 @@ function applyOp(st, op, byName){
     st.shows[n.id] = n;
   } else if (op.a === "doc"){
     st.docs ||= {}; const T = (st.docs[op.type] ||= {});
+    if (op.type === "place" && op.was && op.data?.name && op.was !== op.data.name) Object.values(st.items).forEach(i => { if (i.loc === op.was || i.home === op.was){ const n = clone(i); if (n.loc === op.was) n.loc = op.data.name; if (n.home === op.was) n.home = op.data.name; st.items[i.id] = n; } });
     if (op.del) delete T[op.id]; else T[op.id] = op.merge ? {...(T[op.id] || {}), ...clone(op.data || {}), id:op.id} : {...clone(op.data || {}), id:op.id};
     if (op.log) st.log.unshift({time:t, id:op.log.id || op.id, action:op.log.action, detail:op.log.detail, by:byName});
   } else if (op.a === "upsert"){
@@ -166,7 +216,7 @@ function ingest(j){
   const st = {items:it, shows:sh, docs:dc, log:(j.log || []).slice()};
   // re-apply changes still waiting to be sent, so the screen never jumps backwards
   S.queue.forEach(op => applyOp(st, op, S.me?.name || "You"));
-  S.items = st.items; S.shows = st.shows; S.docs = st.docs; S.log = st.log;
+  S.items = st.items; S.shows = st.shows; S.docs = st.docs; S.log = st.log; rebuildLocs();
   S.loaded = true; S.lastSync = new Date();
   ls.set("fk_cache", {items:Object.values(S.items), shows:Object.values(S.shows), docs:Object.entries(S.docs).flatMap(([type, m]) => Object.values(m).map(x => ({type, id:x.id, data:x}))), log:S.log.slice(0, 400), at:Date.now()});
 }
@@ -282,9 +332,9 @@ window.addEventListener("load", () => setTimeout(initGis, 300));
 /* ---------------- views ---------------- */
 function vHome(){
   const all = active(), c = k => all.filter(i => i.status === k).length;
-  const comps = all.flatMap(i => [pat(i), loler(i)]).filter(Boolean);
+  const comps = all.flatMap(dues);
   const over = comps.filter(x => x.state === "over").length, soon = comps.filter(x => x.state === "soon").length, ok = comps.length - over - soon;
-  const overItems = all.filter(i => [pat(i), loler(i)].some(x => x?.state === "over"));
+  const overItems = all.filter(i => dues(i).some(x => x.state === "over"));
   const tot = Math.max(comps.length, 1), pct = comps.length ? Math.round(ok / tot * 100) : 100;
   const real = S.log.filter(h => h.action !== "add" && h.action !== "import");
   const feed = (real.length >= 4 ? real : S.log).slice(0, 6);
@@ -322,7 +372,7 @@ function vHome(){
     <div class="legend"><span><i class="dot" style="background:var(--ok)"></i>${ok} in date</span><span><i class="dot" style="background:var(--warn)"></i>${soon} due in 30 days</span><span><i class="dot" style="background:var(--bad)"></i>${over} overdue</span></div>
   </div>
   <div class="sec"><h2>Locations</h2><a href="#locs">All</a></div>
-  <div class="rows">${Object.entries(locs).sort((a, b) => a[0].localeCompare(b[0])).map(([l, v]) => { const L = locByName(l); return `<${L ? `a href="#loc-${esc(L.code)}"` : `button data-loc="${esc(l)}"`} class="row"><div class="t"><b>${esc(l)}</b>${v.f ? `<small>${v.f} need attention</small>` : ""}</div><span class="r">${v.n}</span>${CHEV}</${L ? "a" : "button"}>`; }).join("")}</div>
+  <div class="rows">${Object.entries(locs).sort((a, b) => a[0].localeCompare(b[0])).map(([l, v]) => { const L = locByName(l); return `<${L ? `a href="#loc-${esc(L.code)}"` : `button data-loc="${esc(l)}"`} class="row"><div class="t"><b>${esc(locPath(l))}</b>${v.f ? `<small>${v.f} need attention</small>` : ""}</div><span class="r">${v.n}</span>${CHEV}</${L ? "a" : "button"}>`; }).join("")}</div>
   <div class="sec"><h2>Recent activity</h2></div>
   <div class="rows"><ul class="feed">${feed.map(h => { const it = S.items[h.id] || {name:h.id}; return `<li><span class="when">${ago(h.time)}</span><div><a href="#${esc(h.id)}">${esc(h.detail)}</a><small>${esc(it.name)} · ${esc(h.by)}</small></div></li>`; }).join("") || "<li>No activity yet.</li>"}</ul></div>
   ${DEMO ? `<p class="note">Demo mode: changes are kept on this device only.</p>` : ""}`;
@@ -332,7 +382,7 @@ function kitMatch(i){
   const k = S.kit, q = k.q.toLowerCase().trim();
   if (!catOk(k, i)) return false;
   if (k.loc){ const l = i.status === "out" ? "Out: " + (i.holder || "?") : i.loc; if (l !== k.loc) return false; }
-  if (k.f === "due" && ![pat(i), loler(i)].some(x => x && x.state !== "ok")) return false;
+  if (k.f === "due" && !dues(i).some(x => x.state !== "ok")) return false;
   if (k.f === "case" && !isCase(i)) return false;
   if (k.f === "consumable" && !isCons(i)) return false;
   if (k.f === "hired" && !["hired","leased","borrowed"].includes(i.own)) return false;
@@ -342,7 +392,7 @@ function kitMatch(i){
   return !q || [i.id, i.name, i.make, i.model, i.serial, i.barcode, i.loc, i.holder, i.notes, i.tags, i.host, i.ip, i.mac, i.supplier, i.faultText].join(" ").toLowerCase().includes(q);
 }
 function itemRow(i, extra = ""){
-  const d = [pat(i), loler(i)].filter(Boolean).sort((a, b) => a.days - b.days)[0];
+  const d = dues(i).sort((a, b) => a.days - b.days)[0];
   return `<a class="it" href="#${esc(i.id)}">${ico(i)}<div class="t"><b>${esc(i.name)}</b><small><span class="id">${esc(i.id)}</span> · ${esc(i.status === "out" ? i.holder : i.loc)}</small></div><div class="st">${pill(i.status)}${d && d.state !== "ok" ? `<small style="color:${COMPC[d.state]}">${d.state === "over" ? "Test overdue" : "Test due " + uk(d.date)}</small>` : ""}${extra}</div></a>`;
 }
 function kitSort(a, b){ const s = S.kit.sort || "id"; if (s === "name") return a.name.localeCompare(b.name); if (s === "loc") return (a.loc || "").localeCompare(b.loc || "") || a.id.localeCompare(b.id, "en", {numeric:true}); if (s === "value") return Number(b.value || 0) - Number(a.value || 0); if (s === "recent") return (b.updatedAt || "").localeCompare(a.updatedAt || ""); return 0; }
@@ -356,7 +406,7 @@ function vKit(){
   ${bulkBar()}
   ${k.loc || k.f ? `<div class="rows" style="margin-top:8px"><div class="row"><div class="t"><b>${esc(k.loc || fname[k.f])}</b><small>${list.length} item${list.length === 1 ? "" : "s"}</small></div><span style="margin-left:auto;display:flex;gap:8px">${canAudit ? `<button class="btn pri" id="auditGo">Audit room</button>` : ""}<button class="btn" id="clrF">Clear</button></span></div></div>` : ""}
   <div class="sec" style="margin-top:16px"><h2>${list.length} item${list.length === 1 ? "" : "s"}</h2><button id="addItem">Add item</button></div>
-  <div class="list">${list.slice(0, 500).map(i => S.bulk ? `<button class="it" data-bsel="${esc(i.id)}">${ico(i)}<div class="t"><b>${esc(i.name)}</b><small><span class="id">${esc(i.id)}</span> · ${esc(i.status === "out" ? i.holder : i.loc)}</small></div><span class="st"><span class="tick ${S.bulk.has(i.id) ? "on" : ""}">${S.bulk.has(i.id) ? "✓" : ""}</span></span></button>` : itemRow(i, isCase(i) ? `<small>${kids(i.id).length} inside</small>` : isCons(i) ? `<small style="${lowStock(i) ? "color:var(--bad)" : ""}">${esc(i.qty || 0)} ${esc(i.unit || "")}</small>` : i.parent ? `<small>in ${esc(i.parent)}</small>` : "")).join("") || `<p style="color:var(--mute)">Nothing matches.</p>`}</div>`;
+  <div class="list">${list.slice(0, 500).map(i => S.bulk ? `<button class="it" data-bsel="${esc(i.id)}">${ico(i)}<div class="t"><b>${esc(i.name)}</b><small><span class="id">${esc(i.id)}</span> · ${esc(i.status === "out" ? i.holder : i.loc)}</small></div><span class="st"><span class="tick ${S.bulk.has(i.id) ? "on" : ""}">${S.bulk.has(i.id) ? "✓" : ""}</span></span></button>` : itemRow(i, isCase(i) ? `<small>${kids(i.id).length} inside</small>` : isCons(i) ? `<small style="${lowStock(i) || +i.qtyBad ? "color:var(--bad)" : ""}">${usable(i)} ${esc(i.unit || "")}${+i.qtyBad ? " · " + esc(i.qtyBad) + " broken" : ""}</small>` : i.parent ? `<small>in ${esc(i.parent)}</small>` : "")).join("") || `<p style="color:var(--mute)">Nothing matches.</p>`}</div>`;
 }
 
 const IC = {
@@ -391,7 +441,7 @@ function vItem(id){
     <h1>${esc(i.name)}</h1>
     <div class="meta">${esc([i.make, i.model].filter(Boolean).join(" "))}${i.serial ? ` · S/N ${esc(i.serial)}` : ""}</div>
     <div class="tagrow">${pill(i.status)}<span>·</span><span>${esc(CATS[i.cat] ? DEPTNAME[deptOf(i.cat)] + " · " + CATS[i.cat][0] : i.cat)}</span></div>
-    <div class="stat"><div><small>Now</small><b>${esc(i.status === "out" ? i.holder : i.loc)}</b></div><div><small>Home</small><b>${esc(i.home || "—")}</b></div><div><small>Last touched</small><b>${ago(i.updatedAt || h[0]?.time)}</b></div></div>
+    <div class="stat"><div><small>Now</small><b>${i.status === "out" ? esc(i.holder) : locByName(i.loc) ? `<a href="#loc-${esc(locByName(i.loc).code)}" style="color:inherit">${esc(i.loc)}</a>` : esc(i.loc)}</b></div><div><small>Home</small><b>${esc(i.home || "—")}</b></div><div><small>Last touched</small><b>${ago(i.updatedAt || h[0]?.time)}</b></div></div>
   </section>
   ${i.faultText ? `<div class="faultbox"><b>Fault · ${esc(stageName(i.faultStage))}</b> · <span style="color:var(--mute)">${ago(i.faultAt)}${i.faultBy ? ", " + esc(i.faultBy) : ""}${i.repairBy ? " · with " + esc(i.repairBy) : ""}</span><div>${esc(i.faultText)}</div>${photo}</div>` : ""}
   ${X.top}
@@ -399,15 +449,14 @@ function vItem(id){
     ${i.status === "out" ? actBtn("in", "Check in") : actBtn("out", "Check out")}
     ${actBtn("move", i.status === "out" ? "Check in to…" : "Place")}
     ${i.faultText ? actBtn("fix", "Mark fixed") : actBtn("fault", "Report fault")}
-    ${+i.patEvery ? actBtn("pat", "PAT passed") : ""}
-    ${+i.lolerEvery ? actBtn("loler", "LOLER passed") : ""}
+    ${TESTS().filter(T => +tEvery(i, T)).map(T => `<button class="act" data-tpass="${esc(T.k)}"><svg viewBox="0 0 24 24">${IC[T.k === "loler" ? "loler" : "pat"]}</svg>${esc(T.short)} ${T.builtin ? "passed" : "done"}</button>`).join("")}
     ${i.status === "missing" ? actBtn("found", "Found it", "move") : ""}
     ${actBtn("edit", "Edit")}
     ${X.acts}
   </div>
   <div class="grid2">
     <div class="card pad"><h2>Details</h2><dl class="kv">
-      ${compRow("PAT", pat(i), i.patLast)}${compRow("LOLER", loler(i), i.lolerLast)}
+      ${TESTS().filter(T => T.builtin || +tEvery(i, T) || tLast(i, T)).map(T => compRow(esc(T.short), tDue(i, T), tLast(i, T)) + (tCert(i, T) ? `<dt>${esc(T.short)} cert</dt><dd>${esc(tCert(i, T))}</dd>` : "")).join("")}
       <dt>Value</dt><dd>${+i.value ? "£" + Number(i.value).toLocaleString("en-GB") : "—"}</dd>${X.details}
       <dt>Notes</dt><dd>${esc(i.notes || "—")}</dd></dl>
       <div class="qrmini"><div class="q">${qrSvg(tagUrl(i.id))}</div><div><div class="tagid">${esc(i.id)}</div><small style="color:var(--mute);font-size:13px">Scan with the app, or any phone camera.</small><div class="links"><button data-act="print">Print tag</button></div></div></div>
@@ -479,7 +528,7 @@ const saveLbl = () => ls.set("fk_lbl2", {size:S.lbl.size, bc:S.lbl.bc});
 function labelHtml(x, size, bc){
   const isLoc = !!x.code, small = LSIZES[size]?.small;
   const qrText = isLoc ? locUrl(x.code) : tagUrl(x.id), barText = isLoc ? locBar(x.code) : x.id;
-  const title = isLoc ? x.name : x.id, sub = isLoc ? "LOCATION · " + x.code : x.name;
+  const title = isLoc ? x.name : x.id, sub = isLoc ? (x.parent && locByCode(x.parent) ? locByCode(x.parent).name.toUpperCase() + " · " + x.code : "LOCATION · " + x.code) : x.name;
   return `<div class="lab${isLoc ? " loc" : ""}"><div class="q">${qrSvg(qrText)}</div><div class="tx"><div class="id">${esc(title)}</div>${small ? "" : `<small>${esc(sub)}</small>${bc ? `<div class="bcw">${barSvg(barText, {h:30, quiet:6})}</div><div class="bcnum">${esc(barText)}</div>` : ""}<em>${esc((CFG.VENUE || "").toUpperCase())}</em>`}</div></div>`;
 }
 function pageCss(){
@@ -522,27 +571,86 @@ function vLabels(){
 function vLocs(){
   const all = active();
   const extra = [...new Set(all.map(i => i.loc).filter(l => l && !locByName(l)))].sort();
-  return `<section class="page"><h1>Locations</h1><div class="meta">${LOCDEF.length} tagged locations${extra.length ? ` · ${extra.length} untagged` : ""}</div></section>
-  <div class="rows">${LOCDEF.map(l => { const here = all.filter(i => i.loc === l.name && i.status !== "out"); const f = here.filter(i => i.status === "fault" || i.status === "missing").length; return `<a class="row" href="#loc-${esc(l.code)}"><div class="t"><b>${esc(l.name)}</b><small><span class="id">LOC-${esc(l.code)}</span>${f ? ` · ${f} need attention` : ""}</small></div><span class="r">${here.length}</span>${CHEV}</a>`; }).join("")}</div>
+  return `<section class="page"><h1>Locations</h1><div class="meta">${LOCDEF.length} tagged places${extra.length ? ` · ${extra.length} untagged` : ""}</div></section>
+  <div class="rows">${LOCDEF.map(l => { const names = locNamesUnder(l.code), here = all.filter(i => names.includes(i.loc) && i.status !== "out"); const f = here.filter(i => i.status === "fault" || i.status === "missing").length + here.filter(i => isCons(i) && +i.qtyBad).length; const nk = locKids(l.code).length; return `<a class="row" href="#loc-${esc(l.code)}" ${l.depth ? `style="padding-left:${14 + l.depth * 18}px"` : ""}><div class="t"><b>${l.depth ? `<span style="color:var(--mute)">↳</span> ` : ""}${esc(l.name)}</b><small><span class="id">LOC-${esc(l.code)}</span>${nk ? ` · ${plural(nk, "place")} inside` : ""}${f ? ` · ${f} need attention` : ""}</small></div><span class="r">${here.length}</span>${CHEV}</a>`; }).join("")}</div>
+  <button class="btn full" data-addplace="" style="margin-top:10px">Add a place</button>
   ${extra.length ? `<div class="sec"><h2>Not on the list</h2></div><div class="rows">${extra.map(l => `<button class="row" data-loc="${esc(l)}"><div class="t"><b>${esc(l)}</b><small>Typed in by hand · no tag</small></div><span class="r">${all.filter(i => i.loc === l && i.status !== "out").length}</span>${CHEV}</button>`).join("")}</div>` : ""}
   <div class="stack" style="margin-top:16px"><button class="btn pri full" id="placeAny">Place kit · scan location then items</button><button class="btn full" id="printLocs">Print all location tags</button></div>
-  <p class="note">This list is temporary. Names and codes are set in config.js; keep a code the same once its tag is up.</p>`;
+  <p class="note">Put places inside places: a battery rack inside the sound store, a shelf inside a rack. Counts include everything inside. Keep a place's code the same once its tag is up.</p>`;
 }
 function vLoc(code){
   const L = locByCode(code);
   if (!L) return `<section class="page"><h1>Unknown location</h1><div class="meta">LOC-${esc(code)} isn't on the list.</div></section><a class="btn full" href="#locs">All locations</a>`;
-  const here = active().filter(i => i.loc === L.name && i.status !== "out");
-  const home = active().filter(i => i.home === L.name && i.loc !== L.name);
-  return `<section class="ihead"><div class="idbig">LOC-${esc(L.code)}</div><h1>${esc(L.name)}</h1><div class="meta">${here.length} item${here.length === 1 ? "" : "s"} here${home.length ? ` · ${home.length} belong here but are elsewhere` : ""}</div></section>
+  const kidsL = locKids(L.code), names = locNamesUnder(L.code), all = active();
+  const here = all.filter(i => i.loc === L.name && i.status !== "out");
+  const inner = all.filter(i => i.loc !== L.name && names.includes(i.loc) && i.status !== "out");
+  const home = all.filter(i => i.home === L.name && i.loc !== L.name && !names.includes(i.loc));
+  const every = [...here, ...inner], tagged = every.filter(i => !isCons(i)), cons = every.filter(isCons);
+  const bad = tagged.filter(i => i.status === "fault" || i.status === "missing"), good = tagged.length - bad.length;
+  const trail = locTrail(L).slice(0, -1);
+  const hold = +L.hold, short = hold && good < hold;
+  return `<section class="ihead"><div class="idbig">LOC-${esc(L.code)}</div>
+  ${trail.length ? `<div class="meta">${trail.map(x => `<a href="#loc-${esc(x.code)}">${esc(x.name)}</a>`).join(" › ")} ›</div>` : ""}
+  <h1>${esc(L.name)}</h1><div class="meta">${plural(here.length, "item")} here${inner.length ? ` · ${inner.length} more in the places inside` : ""}${home.length ? ` · ${home.length} belong here but are elsewhere` : ""}</div>
+  ${tagged.length || cons.length || hold ? `<div class="stat"><div><small>Working</small><b ${short ? `style="color:var(--bad)"` : ""}>${good}${hold ? ` / ${hold}` : ""}</b></div><div><small>Faulty or missing</small><b ${bad.length ? `style="color:var(--bad)"` : ""}>${bad.length}</b></div>${cons.length ? `<div><small>Stock lines</small><b>${cons.length}</b></div>` : ""}</div>` : ""}</section>
+  ${short ? `<div class="faultbox"><b>Short: ${good} working, should hold ${hold}</b><div>${hold - good} down${bad.length ? ` · ${bad.length} reported faulty or missing` : ""}.</div></div>` : ""}
   <div class="acts">
     <button class="act" id="placeHere" data-code="${esc(L.code)}"><svg viewBox="0 0 24 24">${IC.move}</svg>Place kit here</button>
     <button class="act" id="auditHere" data-name="${esc(L.name)}"><svg viewBox="0 0 24 24">${IC.edit}</svg>Audit</button>
+    <button class="act" data-addplace="${esc(L.code)}"><svg viewBox="0 0 24 24">${IC.plus}</svg>Add a place inside</button>
+    <button class="act" data-editplace="${esc(L.code)}"><svg viewBox="0 0 24 24">${IC.edit}</svg>Edit place</button>
     <button class="act" id="printLoc" data-code="${esc(L.code)}"><svg viewBox="0 0 24 24">${IC.print}</svg>Print tag</button>
   </div>
+  ${kidsL.length ? `<div class="sec"><h2>Places inside (${kidsL.length})</h2></div><div class="rows">${kidsL.map(k => { const nn = locNamesUnder(k.code), kk = all.filter(i => nn.includes(i.loc) && i.status !== "out"), kt = kk.filter(i => !isCons(i)), kb = kt.filter(i => i.status === "fault" || i.status === "missing").length, kg = kt.length - kb, kh = +k.hold, kc = kk.filter(i => isCons(i) && +i.qtyBad).length; return `<a class="row" href="#loc-${esc(k.code)}"><div class="t"><b>${esc(k.name)}</b><small>${kh ? `${kg} of ${kh} working` : `${kg} working`}${kb ? ` · <span style="color:var(--bad)">${kb} faulty or missing</span>` : ""}${kc ? ` · <span style="color:var(--bad)">broken stock</span>` : ""}${locKids(k.code).length ? ` · ${plural(locKids(k.code).length, "place")} inside` : ""}</small></div><span class="r" ${kh && kg < kh ? `style="color:var(--bad)"` : ""}>${kk.length}</span>${CHEV}</a>`; }).join("")}</div>` : ""}
+  ${cons.length ? `<div class="sec"><h2>Stock here</h2></div><div class="list">${cons.map(i => itemRow(i, `<small style="${lowStock(i) || +i.qtyBad ? "color:var(--bad)" : ""}">${usable(i)} usable${+i.qtyBad ? ` · ${i.qtyBad} broken` : ""}</small>`)).join("")}</div>` : ""}
   <div class="sec"><h2>Here now</h2></div>
-  <div class="list">${here.map(i => itemRow(i)).join("") || `<p style="color:var(--mute)">Nothing logged here.</p>`}</div>
+  <div class="list">${here.filter(i => !isCons(i)).map(i => itemRow(i)).join("") || `<p style="color:var(--mute)">Nothing logged directly here.</p>`}</div>
+  ${inner.filter(i => !isCons(i)).length ? `<div class="sec"><h2>In the places inside</h2></div><div class="list">${inner.filter(i => !isCons(i)).map(i => itemRow(i, `<small>${esc(i.loc)}</small>`)).join("")}</div>` : ""}
   ${home.length ? `<div class="sec"><h2>Belongs here, currently elsewhere</h2></div><div class="list">${home.map(i => itemRow(i)).join("")}</div>` : ""}
   <div class="qrmini" style="margin-top:18px"><div class="q">${qrSvg(locUrl(L.code))}</div><div><div class="tagid">${esc(locBar(L.code))}</div><small style="color:var(--mute);font-size:13px">Location tag. Scan it while placing kit to drop everything into ${esc(L.name)}.</small></div></div>`;
+}
+/* Add or edit a place. parentCode puts a new place inside another one. */
+async function sheetPlace(L, parentCode){
+  if (!await needAuth()) return;
+  const isNew = !L, P = L || {code:"", name:"", parent:parentCode || "", hold:""};
+  const banned = isNew ? new Set() : new Set(locTree(P.code));
+  const opts = `<option value="">Nowhere · a top-level place</option>` + LOCDEF.filter(l => !banned.has(l.code)).map(l => `<option value="${esc(l.code)}" ${l.code === P.parent ? "selected" : ""}>${esc(indent(l.depth) + l.name)}</option>`).join("");
+  const here = isNew ? [] : active().filter(i => i.loc === P.name || i.home === P.name);
+  openSheet(`<h3>${isNew ? "Add a place" : "Edit " + esc(P.name)}</h3>${isNew && parentCode ? `<p class="sub">Inside ${esc(locPath(locByCode(parentCode)?.name))}</p>` : ""}
+    <label class="fld"><span>Name</span><input id="pN" value="${esc(P.name)}" placeholder="e.g. Battery rack 1" autocomplete="off"></label>
+    <label class="fld"><span>Inside</span><select id="pP">${opts}</select></label>
+    <div class="row2"><label class="fld"><span>Tag code</span><input id="pC" value="${esc(P.code)}" ${isNew ? "" : "disabled"} placeholder="Automatic" autocapitalize="characters"></label>
+    <label class="fld"><span>Should hold (optional)</span><input id="pH" inputmode="numeric" value="${esc(P.hold)}" placeholder="e.g. 24"></label></div>
+    <p class="note" style="margin-top:0">"Should hold" is how many tagged items live here when everything's working. The place shows as short when fewer are working.</p>
+    <button class="btn pri full" id="pGo">${isNew ? "Add place" : "Save"}</button>
+    ${!isNew ? `<button class="btn full" id="pDel" style="margin-top:10px">Remove this place</button>` : ""}`, b => {
+    const g = s => b.querySelector(s).value.trim();
+    b.querySelector("#pGo").onclick = () => {
+      const name = g("#pN").replace(/\s+/g, " "), parent = g("#pP"), hold = g("#pH");
+      if (!name) return toast("Give the place a name");
+      if (hold && !/^\d+$/.test(hold)) return toast("Should hold is a number, e.g. 24");
+      const same = LOCDEF.find(l => l.code !== P.code && l.name.toLowerCase() === name.toLowerCase());
+      if (same) return toast(`${same.name} already exists${same.parent ? " in " + locPath(same.name).split(" › ").slice(0, -1).join(" › ") : ""}. Give this one a different name, e.g. "${(locByCode(parent)?.name || "Store")} ${name}".`, 6000);
+      let code = P.code;
+      if (isNew){
+        code = g("#pC").toUpperCase();
+        if (!code){ const stem = ((parent ? parent + "-" : "") + name.toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, 6)) || "PLACE"; code = stem; let n = 2; while (locByCode(code) || S.docs?.place?.[code]) code = stem + n++; }
+        if (!/^[A-Z0-9-]{2,30}$/.test(code)) return toast("Tag codes use capitals, numbers and hyphens");
+        if (locByCode(code)) return toast("LOC-" + code + " is already used");
+      }
+      const data = {code, name, parent, hold, hidden:false};
+      const was = !isNew && P.name !== name ? P.name : "";
+      queueOp({a:"doc", type:"place", id:code, data, merge:true, ...(was ? {was} : {}), log:{id:"LOC-" + code, action:"edit", detail:(isNew ? "Place added: " : "Place changed: ") + [locByCode(parent)?.name, name].filter(Boolean).join(" › ") + (was ? " (was " + was + ")" : "")}});
+      closeSheet(); if (isNew) location.hash = "loc-" + code; toast(isNew ? name + " added · print its tag from here" : "Saved" + (was && here.length ? " · " + plural(here.length, "item") + " moved with it" : ""));
+    };
+    b.querySelector("#pDel")?.addEventListener("click", () => {
+      if (locKids(P.code).length) return toast("Move or remove the places inside it first");
+      if (here.length) return toast(plural(here.length, "item") + " still in or homed to " + P.name + ". Move them first.");
+      if (!confirm("Remove " + P.name + "? Its tag stops working.")) return;
+      const op = P.cfg ? {a:"doc", type:"place", id:P.code, data:{code:P.code, name:P.name, hidden:true}, merge:true} : {a:"doc", type:"place", id:P.code, del:true};
+      queueOp({...op, log:{id:"LOC-" + P.code, action:"edit", detail:"Place removed: " + P.name}}); closeSheet(); location.hash = "locs"; toast("Removed");
+    });
+  });
 }
 
 function vMe(){
@@ -591,7 +699,8 @@ const stageName = s => (FSTAGE.find(f => f[0] === (s || "reported")) || FSTAGE[0
 const isCase = i => i?.kind === "case";
 const isCons = i => i?.kind === "consumable";
 const kids = id => active().filter(x => x.parent === id);
-const lowStock = i => isCons(i) && i.qtyMin !== "" && i.qtyMin != null && Number(i.qty || 0) <= Number(i.qtyMin);
+const usable = i => Math.max(0, Number(i.qty || 0) - Number(i.qtyBad || 0));
+const lowStock = i => isCons(i) && i.qtyMin !== "" && i.qtyMin != null && usable(i) <= Number(i.qtyMin);
 const daysTo = d => { const x = parseD(d); return x ? Math.round((x - today()) / 864e5) : null; };
 const dueTxt = d => { const n = daysTo(d); return n == null ? "—" : n < 0 ? `${-n} day${n === -1 ? "" : "s"} overdue` : n === 0 ? "today" : `in ${n} day${n === 1 ? "" : "s"}`; };
 const tile = (href, ic, label, sub = "", badge = "") => `<a class="tile" href="${href}"><svg viewBox="0 0 24 24">${IC[ic] || IC.plus}</svg><b>${label}</b>${sub ? `<small>${sub}</small>` : ""}${badge ? `<i class="badge">${badge}</i>` : ""}</a>`;
@@ -660,7 +769,7 @@ function vMore(){
   const all = active();
   const nf = all.filter(i => i.faultText).length, low = all.filter(lowStock).length;
   const loansOut = docs("loan").filter(l => !l.returned).length;
-  const due = all.filter(i => [pat(i), loler(i)].some(x => x && x.state !== "ok")).length;
+  const due = all.filter(i => dues(i).some(x => x.state !== "ok")).length;
   const bk = docs("booking").filter(b => (b.end || b.start) >= todayIso()).length;
   return `<section class="page"><h1>Everything</h1><div class="meta">Every part of Forum Kit</div></section>
   <div class="tiles">
@@ -691,8 +800,8 @@ function vToday(){
   const bookingsLate = docs("booking").filter(b => b.end && b.end < t && (b.items || []).some(id => S.items[id]?.status === "out" && S.items[id]?.holder === b.title)).map(b => row("#booking-" + b.id, esc(b.title), "Booking ended " + uk(b.end) + ", kit still out", "Overdue"));
   const loans = docs("loan").filter(l => !l.returned && l.due && l.due <= wk).map(l => row("#loan-" + l.id, esc(l.borrower), plural((l.items || []).length, "item") + " · due back " + uk(l.due), dueTxt(l.due)));
   const hires = all.filter(i => i.returnDue && i.returnDue <= mo && ["hired","leased","borrowed"].includes(i.own)).map(i => row("#" + i.id, esc(i.id + " · " + i.name), esc(ownName(i.own) + (i.supplier ? " from " + i.supplier : "") + " · back " + uk(i.returnDue)), dueTxt(i.returnDue)));
-  const tests = all.filter(i => [pat(i), loler(i)].some(x => x && x.state !== "ok")).map(i => { const d = [pat(i), loler(i)].filter(Boolean).sort((a, b) => a.days - b.days)[0]; return row("#" + i.id, esc(i.id + " · " + i.name), d.never ? "Never tested" : (d === pat(i) ? "PAT " : "LOLER ") + (d.state === "over" ? "overdue since " : "due ") + uk(d.date), d.state === "over" ? "Overdue" : "Due soon"); });
-  const low = all.filter(lowStock).map(i => row("#" + i.id, esc(i.name), `${esc(i.qty || 0)} ${esc(i.unit || "")} left · min ${esc(i.qtyMin)}`, "Reorder"));
+  const tests = all.filter(i => dues(i).some(x => x.state !== "ok")).map(i => { const [T, d] = duePairs(i).sort((a, b) => a[1].days - b[1].days)[0]; return row("#" + i.id, esc(i.id + " · " + i.name), T.short + " " + (d.never ? "never done" : (d.state === "over" ? "overdue since " : "due ") + uk(d.date)), d.state === "over" ? "Overdue" : "Due soon"); });
+  const low = all.filter(lowStock).map(i => row("#" + i.id, esc(i.name), `${usable(i)} ${esc(i.unit || "")} usable · min ${esc(i.qtyMin)}`, "Reorder"));
   const missing = all.filter(i => i.status === "missing").map(i => row("#" + i.id, esc(i.id + " · " + i.name), "Last logged at " + esc(i.loc)));
   const warr = all.filter(i => (i.warranty && i.warranty >= t && i.warranty <= mo) || (i.licence && i.licence <= mo)).map(i => row("#" + i.id, esc(i.id + " · " + i.name), i.licence && i.licence <= mo ? "Licence ends " + uk(i.licence) : "Warranty ends " + uk(i.warranty)));
   const runsToday = new Set(docs("checkrun").filter(r => r.date === t).map(r => r.check + "|" + (r.show || "")));
@@ -714,6 +823,7 @@ function vFaults2(){
   <div class="stats">${groups.map(([k, n, a]) => `<a href="#faults"><b>${a.length}</b><small>${n}</small></a>`).join("")}</div>
   ${groups.map(([k, n, a]) => a.length ? `<div class="sec"><h2>${n}</h2></div><div class="list">${a.map(i => `<a class="it" href="#${esc(i.id)}">${ico(i)}<div class="t"><b>${esc(i.name)}</b><small><span class="id">${esc(i.id)}</span> · ${esc(i.faultText || "")}${i.repairBy ? " · with " + esc(i.repairBy) : ""}</small></div><div class="st"><small>${ago(i.faultAt)}</small><small>${esc(i.faultBy || "")}</small></div></a>`).join("")}</div>` : "").join("") || `<div class="card pad" style="margin-top:14px"><b>No open faults</b></div>`}
   ${m.length ? `<div class="sec"><h2>Missing (${m.length})</h2></div><div class="list">${m.map(i => itemRow(i)).join("")}</div>` : ""}
+  ${(() => { const bs = active().filter(i => isCons(i) && +i.qtyBad); return bs.length ? `<div class="sec"><h2>Broken stock (${bs.length})</h2></div><div class="list">${bs.map(i => `<button class="it" data-sortbad="${esc(i.id)}">${ico(i)}<div class="t"><b>${esc(i.name)}</b><small>${esc(i.qtyBad)} broken · ${usable(i)} usable · ${esc(locPath(i.loc))}</small></div><div class="st"><small>Sort</small></div></button>`).join("")}</div>` : ""; })()}
   <p class="note">Faulty kit stays flagged on pull lists, bookings and loans until it's marked fixed. Quarantined and away-for-repair kit can't be checked out without a warning.</p>`;
 }
 async function sheetStage(i){
@@ -954,49 +1064,80 @@ async function sheetEditCheck(cid){
 }
 
 /* ---------- Testing & compliance ---------- */
+function canonTests(o){ const k = Object.keys(o).sort(); return k.length ? JSON.stringify(Object.fromEntries(k.map(x => [x, Object.fromEntries(Object.keys(o[x]).sort().filter(y => o[x][y] !== "" && o[x][y] != null).map(y => [y, o[x][y]]))]))) : ""; }
 function vCompliance(){
   const all = active(), t = todayIso(), mo = addDays(t, 60);
   const list = (title, arr, right) => arr.length ? `<div class="sec"><h2>${title} (${arr.length})</h2></div><div class="list">${arr.map(i => itemRow(i, right ? `<small>${esc(right(i))}</small>` : "")).join("")}</div>` : "";
-  const P = all.map(i => [i, pat(i)]).filter(x => x[1]), Lo = all.map(i => [i, loler(i)]).filter(x => x[1]);
-  const st = (arr, s) => arr.filter(x => x[1].state === s).map(x => x[0]);
-  const never = all.filter(i => (+i.patEvery && !i.patLast) || (+i.lolerEvery && !i.lolerLast));
+  const TT = TESTS().map(T => ({T, arr:all.map(i => [i, tDue(i, T)]).filter(x => x[1])})).filter(x => x.T.builtin || x.arr.length);
+  const st = (arr, s) => arr.filter(x => x[1].state === s && !x[1].never).map(x => x[0]);
+  const nev = arr => arr.filter(x => x[1].never).map(x => x[0]);
   const sessions = docs("session").sort((a, b) => (b.time || "").localeCompare(a.time || ""));
   const pct = arr => arr.length ? Math.round(arr.filter(x => x[1].state === "ok").length / arr.length * 100) : 100;
-  return `<div class="noprint"><section class="page"><h1>Testing & compliance</h1><div class="meta">PAT ${pct(P)}% in date · LOLER ${pct(Lo)}% in date</div></section>
-  <div class="acts">${btnA("patSession", "pat", "PAT session")}${btnA("lolerSession", "loler", "LOLER session")}${btnA("compPrint", "print", "Print report")}</div></div>
+  return `<div class="noprint"><section class="page"><h1>Testing & compliance</h1><div class="meta">${TT.map(x => `${esc(x.T.short)} ${pct(x.arr)}% in date`).join(" · ")}</div></section>
+  <div class="acts">${TESTS().map(T => `<button class="act" data-tsession="${esc(T.k)}"><svg viewBox="0 0 24 24">${IC[T.k === "loler" ? "loler" : "pat"]}</svg>${esc(T.short)} session</button>`).join("")}${btnA("testTypes", "edit", "Test types")}${btnA("compPrint", "print", "Print report")}</div></div>
   <div class="printonly"><h2>${esc(CFG.VENUE || "")} · Testing & compliance report · ${uk(t)}</h2></div>
-  <div class="stats"><div><b>${P.length}</b><small>Need PAT</small></div><div><b style="color:var(--bad)">${st(P, "over").length}</b><small>PAT overdue</small></div><div><b>${Lo.length}</b><small>Need LOLER</small></div><div><b style="color:var(--bad)">${st(Lo, "over").length}</b><small>LOLER overdue</small></div></div>
-  ${list("PAT overdue", st(P, "over"), i => "Last " + uk(i.patLast))}
-  ${list("LOLER overdue", st(Lo, "over"), i => "Last " + uk(i.lolerLast))}
-  ${list("Never tested", never)}
-  ${list("PAT due within 30 days", st(P, "soon"), i => "Due " + uk(pat(i).date))}
-  ${list("LOLER due within 30 days", st(Lo, "soon"), i => "Due " + uk(loler(i).date))}
+  <div class="stats">${TT.map(x => `<div><b>${x.arr.length}</b><small>Need ${esc(x.T.short)}</small></div><div><b style="color:var(--bad)">${x.arr.filter(y => y[1].state === "over").length}</b><small>${esc(x.T.short)} overdue</small></div>`).join("")}</div>
+  ${TT.map(x => list(esc(x.T.short) + " overdue", st(x.arr, "over"), i => "Last " + uk(tLast(i, x.T)))).join("")}
+  ${TT.map(x => list(esc(x.T.short) + " never done", nev(x.arr))).join("")}
+  ${TT.map(x => list(esc(x.T.short) + " due within 30 days", st(x.arr, "soon"), i => "Due " + uk(tDue(i, x.T).date))).join("")}
   ${list("Warranty ending within 60 days", all.filter(i => i.warranty && i.warranty >= t && i.warranty <= mo), i => "Ends " + uk(i.warranty))}
   ${list("Licences ending or ended", all.filter(i => i.licence && i.licence <= mo), i => "Ends " + uk(i.licence))}
   <div class="sec"><h2>Test sessions</h2></div>
-  <div class="rows">${sessions.slice(0, 30).map(s => { const r = Object.values(s.results || {}); return `<a class="row" href="#session-${esc(s.id)}"><div class="t"><b>${s.kind === "loler" ? "LOLER" : "PAT"} · ${esc(ukT(s.time))}</b><small>${esc(s.by || "")}${s.instrument ? " · " + esc(s.instrument) : ""}</small></div><span class="r">${r.filter(x => x.r === "pass").length} pass · ${r.filter(x => x.r === "fail").length} fail</span>${CHEV}</a>`; }).join("") || `<div class="row"><div class="t"><b>No sessions yet</b><small>Start a PAT session and scan each item as it's tested</small></div></div>`}</div>`;
+  <div class="rows">${sessions.slice(0, 30).map(s => { const r = Object.values(s.results || {}); return `<a class="row" href="#session-${esc(s.id)}"><div class="t"><b>${esc(testByK(s.kind)?.short || String(s.kind || "").toUpperCase())} · ${esc(ukT(s.time))}</b><small>${esc(s.by || "")}${s.instrument ? " · " + esc(s.instrument) : ""}</small></div><span class="r">${r.filter(x => x.r === "pass").length} pass · ${r.filter(x => x.r === "fail").length} fail</span>${CHEV}</a>`; }).join("") || `<div class="row"><div class="t"><b>No sessions yet</b><small>Start a session and scan each item as it's tested</small></div></div>`}</div>`;
+}
+/* Add, change or remove test types (anything beyond PAT and LOLER) */
+async function sheetTests(){
+  if (!await needAuth()) return;
+  const cur = (S.docs?.setting?.tests?.list || TEST_DEFAULT).map(t => ({...t}));
+  const catSel = (t, n) => `<select data-tcat="${n}" multiple size="3" style="min-height:0">${DEPTS.map(([, dn, cs]) => `<optgroup label="${esc(dn)}">${cs.map(([k, nm]) => `<option value="${k}" ${(t.cats || []).includes(k) ? "selected" : ""}>${esc(nm)}</option>`).join("")}</optgroup>`).join("")}</select>`;
+  const rowH = (t, n) => `<div class="card pad" style="margin-bottom:10px" data-trow="${n}"><div class="row2"><label class="fld"><span>Name</span><input data-tn="${n}" value="${esc(t.name || "")}" placeholder="e.g. Fire extinguisher service"></label><label class="fld"><span>Short code</span><input data-ts="${n}" value="${esc(t.short || "")}" placeholder="e.g. EXT" autocapitalize="characters"></label></div>
+    <div class="row2"><label class="fld"><span>Usually every</span><select data-tv="${n}">${everyOpts(t.every || "12")}</select></label><label class="fld"><span>Switch on for new items in</span>${catSel(t, n)}</label></div>
+    <label class="fld"><span>Note for testers</span><input data-tt="${n}" value="${esc(t.tip || "")}" placeholder="optional"></label>
+    <button class="linkbtn" data-tdel="${n}">${t.hidden ? "Bring back" : "Remove this type"}</button>${t.hidden ? " · removed" : ""}</div>`;
+  const draw = b => { b.querySelector("#tList").innerHTML = cur.map(rowH).join(""); };
+  openSheet(`<h3>Test types</h3><p class="sub">PAT and LOLER are built in. Add anything else you test or certify: flame retardant, extinguisher servicing, rigging inspections, gas safety.</p><div id="tList"></div><button class="btn full" id="tAdd">Add a test type</button><button class="btn pri full" id="tGo" style="margin-top:10px">Save</button>`, b => {
+    draw(b);
+    const read = () => cur.forEach((t, n) => { const q = k => b.querySelector(`[data-${k}="${n}"]`); if (!q("tn")) return; t.name = q("tn").value.trim(); t.short = q("ts").value.trim().toUpperCase(); t.every = q("tv").value; t.tip = q("tt").value.trim(); t.cats = [...q("tcat").selectedOptions].map(o => o.value); });
+    b.querySelector("#tAdd").onclick = () => { read(); cur.push({k:"", name:"", short:"", every:"12", cats:[]}); draw(b); };
+    b.querySelector("#tList").onclick = e => { const d = e.target.closest("[data-tdel]"); if (!d) return; read(); const t = cur[+d.dataset.tdel]; if (!t.k) cur.splice(+d.dataset.tdel, 1); else t.hidden = !t.hidden; draw(b); };
+    b.querySelector("#tGo").onclick = () => {
+      read();
+      const keep = cur.filter(t => t.k || t.name);
+      for (const t of keep){ if (!t.name || !t.short) return toast("Each test type needs a name and a short code"); if (!/^[A-Z0-9]{1,8}$/.test(t.short)) return toast("Short codes: up to 8 letters or numbers"); }
+      const shorts = keep.filter(t => !t.hidden).map(t => t.short);
+      if (new Set([...shorts, "PAT", "LOLER"]).size !== shorts.length + 2) return toast("Two test types can't share a short code");
+      keep.forEach(t => { if (!t.k) { let k = t.short.toLowerCase(), n = 2; while (keep.some(x => x !== t && x.k === k) || ["pat", "loler"].includes(k)) k = t.short.toLowerCase() + n++; t.k = k; } if (!+t.every) t.every = "12"; });
+      docOp("setting", "tests", {list:keep}, {id:"ALL", action:"edit", detail:"Test types: " + keep.filter(t => !t.hidden).map(t => t.short).join(", ")});
+      closeSheet(); toast("Test types saved");
+    };
+  });
 }
 async function startSession(kind){
   if (!await needAuth()) return;
-  const inst = prompt(kind === "pat" ? "Tester / instrument (optional), e.g. Seaward PrimeTest 250+ #1234" : "Inspector (optional)", "") ?? "";
+  const T = testByK(kind) || TEST_BUILTIN[0];
+  const inst = prompt(kind === "pat" ? "Tester / instrument (optional), e.g. Seaward PrimeTest 250+ #1234" : T.builtin ? "Inspector (optional)" : "Who's doing it / certificate or contractor (optional)", "") ?? "";
   const id = uid("ts");
-  S.ctx = {type:"test", kind, id, results:{}, instrument:inst, time:stamp()};
-  docOp("session", id, {id, kind, time:S.ctx.time, by:S.me?.name || "", instrument:inst, results:{}});
+  S.ctx = {type:"test", kind:T.k, id, results:{}, instrument:inst, time:stamp()};
+  docOp("session", id, {id, kind:T.k, time:S.ctx.time, by:S.me?.name || "", instrument:inst, results:{}});
   location.hash = "session-" + id; render(); setTimeout(() => openScanner(S.ctx), 300);
 }
 function sessionMark(ctx, id, r){
   const i = S.items[id]; if (!i) return;
-  const prev = ctx.results[id]; const field = ctx.kind === "loler" ? "lolerLast" : "patLast", every = ctx.kind === "loler" ? "lolerEvery" : "patEvery";
-  ctx.results[id] = {r, prev:prev ? prev.prev : i[field] || "", at:stamp()};
-  if (r === "pass"){ const set = {[field]:todayIso()}; if (!+i[every]) set[every] = ctx.kind === "loler" ? "6" : "12"; if (i.faultText === "Failed " + ctx.kind.toUpperCase()) Object.assign(set, {faultText:"", faultStage:"", status:statusForLoc(i.loc)}); update(id, set, ctx.kind, (ctx.kind === "loler" ? "LOLER inspection" : "PAT") + " passed"); }
-  else update(id, {[field]:ctx.results[id].prev, status:"fault", faultText:"Failed " + ctx.kind.toUpperCase(), faultStage:"quarantine"}, "fault", (ctx.kind === "loler" ? "LOLER inspection" : "PAT") + " FAILED · quarantined");
+  const T = testByK(ctx.kind) || TEST_BUILTIN[0], prev = ctx.results[id];
+  ctx.results[id] = {r, prev:prev ? prev.prev : tLast(i, T), at:stamp()};
+  const failTxt = "Failed " + T.short;
+  if (r === "pass"){
+    const set = tSet(i, T, {l:todayIso(), ...(+tEvery(i, T) ? {} : {e:T.every || "12"}), ...(!T.builtin && ctx.instrument ? {c:ctx.instrument} : {})});
+    if (i.faultText === failTxt) Object.assign(set, {faultText:"", faultStage:"", status:statusForLoc(i.loc)});
+    update(id, set, T.k === "loler" ? "loler" : "pat", T.name + " passed");
+  } else update(id, {...tSet(i, T, {l:ctx.results[id].prev}), status:"fault", faultText:failTxt, faultStage:"quarantine"}, "fault", T.name + " FAILED · quarantined");
   docOp("session", ctx.id, {results:ctx.results}, null, true);
 }
 function vSession(id){
   const s = S.ctx?.type === "test" && S.ctx.id === id ? S.ctx : doc("session", id);
   if (!s) return `<div class="card pad" style="margin-top:20px">Session not found. <a href="#compliance">Compliance</a></div>`;
   const live = S.ctx?.type === "test" && S.ctx.id === id, res = Object.entries(s.results || {});
-  const K = s.kind === "loler" ? "LOLER" : "PAT";
+  const K = testByK(s.kind)?.short || String(s.kind || "PAT").toUpperCase();
   return `${live ? `<div class="modebar noprint"><div><b>${K} session running</b><small>${res.length} tested · scan each item as you test it</small></div><span class="sp"><button class="btn" data-scanctx>Scan</button><button class="btn ghost" id="endMode">Finish</button></span></div>` : ""}
   <section class="ihead"><div class="idbig">${K} test record</div><h1>${esc(ukT(s.time))}</h1><div class="meta">${esc((s.by || S.me?.name || "") + (s.instrument ? " · " + s.instrument : ""))}</div>
   <div class="stat"><div><small>Tested</small><b>${res.length}</b></div><div><small>Passed</small><b>${res.filter(x => x[1].r === "pass").length}</b></div><div><small>Failed</small><b style="color:var(--bad)">${res.filter(x => x[1].r === "fail").length}</b></div></div></section>
@@ -1009,8 +1150,8 @@ function vStock(){
   const list = active().filter(isCons).sort((a, b) => (lowStock(b) - lowStock(a)) || a.name.localeCompare(b.name));
   return `<section class="page"><h1>Consumables</h1><div class="meta">${plural(list.filter(lowStock).length, "line")} running low</div></section>
   <div class="sec"><h2>${plural(list.length, "line")}</h2><button id="addCons">Add consumable</button></div>
-  <div class="list">${list.map(i => `<div class="it">${ico(i)}<a class="t" href="#${esc(i.id)}" style="text-decoration:none;color:inherit"><b>${esc(i.name)}</b><small>${esc(i.loc || "")}${i.qtyMin !== "" ? " · min " + esc(i.qtyMin) : ""}${i.supplier ? " · " + esc(i.supplier) : ""}</small></a><div class="qty"><button data-qty="${esc(i.id)}" data-d="-1" aria-label="Use one">−</button><b style="${lowStock(i) ? "color:var(--bad)" : ""}">${esc(i.qty || 0)}<small>${esc(i.unit || "")}</small></b><button data-qty="${esc(i.id)}" data-d="1" aria-label="Add one">+</button></div></div>`).join("") || `<p style="color:var(--mute)">No consumables yet. Add batteries, gaffer, gel, lamps, cleaning stock, bar stock…</p>`}</div>
-  <p class="note">Tap − as you use stock. Anything at or under its minimum shows on Today and in the morning email.</p>`;
+  <div class="list">${list.map(i => `<div class="it">${ico(i)}<a class="t" href="#${esc(i.id)}" style="text-decoration:none;color:inherit"><b>${esc(i.name)}</b><small>${esc(locPath(i.loc) || "")}${i.qtyMin !== "" ? " · min " + esc(i.qtyMin) : ""}${+i.qtyBad ? ` · <span style="color:var(--bad)">${esc(i.qtyBad)} broken</span>` : ""}${i.supplier ? " · " + esc(i.supplier) : ""}</small></a><div class="qty"><button data-qty="${esc(i.id)}" data-d="-1" aria-label="Use one">−</button><b style="${lowStock(i) ? "color:var(--bad)" : ""}">${usable(i)}<small>${esc(i.unit || "")}</small></b><button data-qty="${esc(i.id)}" data-d="1" aria-label="Add one">+</button></div></div>`).join("") || `<p style="color:var(--mute)">No consumables yet. Add batteries, gaffer, gel, lamps, cleaning stock, bar stock…</p>`}</div>
+  <p class="note">Tap − as you use stock. The number is what's usable: anything reported broken comes off it. At or under its minimum, a line shows on Today and in the morning email.</p>`;
 }
 
 /* ---------- Cases & kits ---------- */
@@ -1138,7 +1279,7 @@ function vReports(){
   <div class="list">${faulty.map(([i, s]) => itemRow(i, `<small>${s.fault} fault${s.fault === 1 ? "" : "s"}${+i.repairCost ? " · " + money(i.repairCost) : ""}</small>`)).join("") || `<p style="color:var(--mute)">No repeat offenders.</p>`}</div>
   ${it.length ? `<div class="sec"><h2>IT register (${it.length})</h2></div><table class="ptable"><tr><th>Tag</th><th>Name</th><th>Host</th><th>IP</th><th>MAC</th><th>Licence</th></tr>${it.map(i => `<tr><td>${esc(i.id)}</td><td>${esc(i.name)}</td><td>${esc(i.host || "")}</td><td>${esc(i.ip || "")}</td><td>${esc(i.mac || "")}</td><td>${i.licence ? uk(i.licence) : ""}</td></tr>`).join("")}</table>` : ""}`;
 }
-const FIELDS = ["id","name","cat","kind","make","model","serial","loc","home","status","holder","value","bought","own","supplier","contract","returnDue","warranty","licence","patLast","patEvery","lolerLast","lolerEvery","qty","qtyMin","unit","parent","host","ip","mac","tags","notes","faultText","faultStage","repairCost","updatedAt","updatedBy"];
+const FIELDS = ["id","name","cat","kind","make","model","serial","loc","home","status","holder","value","bought","own","supplier","contract","returnDue","warranty","licence","patLast","patEvery","lolerLast","lolerEvery","qty","qtyBad","qtyMin","unit","parent","tests","host","ip","mac","tags","notes","faultText","faultStage","repairCost","updatedAt","updatedBy"];
 const DATEF = ["bought","returnDue","warranty","licence","patLast","lolerLast"];
 function exportItems(){ const rows = [FIELDS.join(","), ...items().map(i => FIELDS.map(k => csvCell(DATEF.includes(k) ? (i[k] ? uk(i[k]) : "") : k === "updatedAt" ? (i[k] ? ukT(i[k]) : "") : i[k])).join(","))]; download(`forum-kit-${todayIso()}.csv`, rows.join("\n")); toast("Kit list downloaded"); }
 function exportAll(){ download(`forum-kit-backup-${todayIso()}.json`, JSON.stringify({exported:stamp(), version:VERSION, items:items(), shows:Object.values(S.shows), docs:S.docs, log:S.log}, null, 1), "application/json"); toast("Backup downloaded"); }
@@ -1214,6 +1355,7 @@ function importPlan(){
     Object.assign(it, {loc:it.home, status:statusForLoc(it.home), name:it.name || it.id});
     if (!it.patEvery && ["LX","SND","VID","COM","PWR","IT","NET","POS","BAR","FAC"].includes(it.cat)) it.patEvery = "12";
     if (!it.lolerEvery && it.cat === "RIG") it.lolerEvery = "6";
+    if (!it.tests) { const tj = {}; TESTS().filter(T => !T.builtin && (T.cats || []).includes(it.cat)).forEach(T => tj[T.k] = {e:T.every}); if (Object.keys(tj).length) it.tests = canonTests(tj); }
     out.push({it, isNew:true});
   });
   return {out, made:out.filter(x => x.isNew).length, changed:out.filter(x => !x.isNew).length, skip, dupInList};
@@ -1261,7 +1403,7 @@ async function runBulk(a){
   if (a === "show"){ const shows = Object.values(S.shows); if (!shows.length) return toast("Make a show first"); return openSheet(`<h3>Add to which show?</h3><div class="rows">${shows.map(s => `<button class="row" data-bshow="${esc(s.id)}"><div class="t"><b>${esc(s.name)}</b></div>${CHEV}</button>`).join("")}</div>`, b => b.onclick = e => { const r = e.target.closest("[data-bshow]"); if (!r) return; const sh = S.shows[r.dataset.bshow]; queueOp({a:"show", show:{id:sh.id, items:[...new Set([...sh.items, ...ids])]}}); closeSheet(); S.bulk = null; toast("Added to " + sh.name); }); }
   if (a === "book"){ const bks = docs("booking").filter(b => (b.end || b.start) >= todayIso()); return openSheet(`<h3>Add to which booking?</h3><div class="rows">${bks.map(x => `<button class="row" data-bbook="${esc(x.id)}"><div class="t"><b>${esc(x.title)}</b><small>${uk(x.start)}</small></div>${CHEV}</button>`).join("")}</div><button class="btn pri full" id="bbNew" style="margin-top:10px">New booking</button>`, b => { b.onclick = e => { const r = e.target.closest("[data-bbook]"); if (!r) return; const x = doc("booking", r.dataset.bbook); docOp("booking", x.id, {...x, items:[...new Set([...(x.items || []), ...ids])]}); closeSheet(); S.bulk = null; toast("Booked"); }; b.querySelector("#bbNew").onclick = () => { closeSheet(); setTimeout(() => sheetBooking(null).then(() => {}), 280); }; }); }
   if (a === "case"){ const cs = active().filter(isCase); if (!cs.length) return toast("Make a case first (Add item → type: Case)"); return openSheet(`<h3>Put in which case?</h3><div class="rows">${cs.map(c => `<button class="row" data-bcase="${esc(c.id)}"><div class="t"><b>${esc(c.name)}</b><small class="id">${esc(c.id)}</small></div>${CHEV}</button>`).join("")}</div>`, b => b.onclick = e => { const r = e.target.closest("[data-bcase]"); if (!r) return; const c = S.items[r.dataset.bcase]; list.filter(i => i.id !== c.id).forEach(i => update(i.id, {parent:c.id, loc:c.loc, status:c.status === "out" ? "out" : i.status, holder:c.status === "out" ? c.holder : i.holder}, "move", "Packed into " + c.id)); closeSheet(); S.bulk = null; toast("Packed into " + c.name); }); }
-  if (a === "edit") return openSheet(`<h3>Change ${plural(list.length, "item")}</h3><label class="fld"><span>Field</span><select id="beF">${[["home","Home location"],["own","Ownership"],["supplier","Supplier"],["returnDue","Return due (dd/mm/yyyy)"],["patEvery","PAT every (months)"],["lolerEvery","LOLER every (months)"],["patLast","Last PAT (dd/mm/yyyy)"],["tags","Tags"],["notes","Notes"],["value","Value £"]].map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label><label class="fld"><span>New value</span><input id="beV"></label><button class="btn pri full" id="beGo">Apply to all</button>`, b => b.querySelector("#beGo").onclick = () => { const f = b.querySelector("#beF").value; let v = b.querySelector("#beV").value.trim(); if (DATEF.includes(f) && v){ v = normDate(v); if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return toast("Type the date as day/month/year, e.g. 14/03/2027"); } list.forEach(i => update(i.id, {[f]:v}, "edit", "Bulk edit: " + f + " → " + (v || "blank"))); closeSheet(); S.bulk = null; toast("Updated " + plural(list.length, "item")); });
+  if (a === "edit") return openSheet(`<h3>Change ${plural(list.length, "item")}</h3><label class="fld"><span>Field</span><select id="beF">${[["home","Home location"],["own","Ownership"],["supplier","Supplier"],["returnDue","Return due (dd/mm/yyyy)"], ...TESTS().flatMap(T => [["t:e:" + T.k, T.short + " every (months)"], ["t:l:" + T.k, "Last " + T.short + " (dd/mm/yyyy)"]]),["tags","Tags"],["notes","Notes"],["value","Value £"]].map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label><label class="fld"><span>New value</span><input id="beV"></label><button class="btn pri full" id="beGo">Apply to all</button>`, b => b.querySelector("#beGo").onclick = () => { const f = b.querySelector("#beF").value; let v = b.querySelector("#beV").value.trim(); const tf = f.match(/^t:([el]):(.+)$/); if ((DATEF.includes(f) || tf?.[1] === "l") && v){ v = normDate(v); if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return toast("Type the date as day/month/year, e.g. 14/03/2027"); } if (tf?.[1] === "e" && v && !/^\d+$/.test(v)) return toast("Type the number of months, e.g. 12"); list.forEach(i => { if (tf){ const T = testByK(tf[2]); update(i.id, tSet(i, T, {[tf[1]]:v}), "edit", "Bulk edit: " + T.short + (tf[1] === "e" ? " every " : " last ") + (v || "blank")); } else update(i.id, {[f]:v}, "edit", "Bulk edit: " + f + " → " + (v || "blank")); }); closeSheet(); S.bulk = null; toast("Updated " + plural(list.length, "item")); });
   if (a === "retire"){ if (!confirm("Retire " + plural(list.length, "item") + "?")) return; list.forEach(i => update(i.id, {status:"retired"}, "edit", "Retired")); S.bulk = null; return toast("Retired"); }
 }
 
@@ -1277,7 +1419,8 @@ function itemExtras(i){
     top: `${par ? `<div class="card pad" style="margin-top:12px">Packed in <a href="#${esc(par.id)}"><b>${esc(par.name)}</b> (${esc(par.id)})</a> · <button class="linkbtn" id="unpackMe">Take out</button></div>` : ""}
       ${ln ? `<div class="card pad" style="margin-top:12px">On loan to <a href="#loan-${esc(ln.id)}"><b>${esc(ln.borrower)}</b></a> · due back ${uk(ln.due)}</div>` : ""}
       ${bks.length ? `<div class="card pad" style="margin-top:12px"><b>Booked</b>${bks.map(b => `<div><a href="#booking-${esc(b.id)}">${esc(b.title)}</a> · ${uk(b.start)}${b.end && b.end !== b.start ? " – " + uk(b.end) : ""}</div>`).join("")}</div>` : ""}
-      ${isCons(i) ? `<div class="card pad qtybig" style="margin-top:12px"><div><small>In stock</small><b style="${lowStock(i) ? "color:var(--bad)" : ""}">${esc(i.qty || 0)} ${esc(i.unit || "")}</b>${i.qtyMin !== "" ? `<small>Reorder at ${esc(i.qtyMin)}</small>` : ""}</div><div class="qty"><button data-qty="${esc(i.id)}" data-d="-1">−</button><button data-qty="${esc(i.id)}" data-d="1">+</button><button class="btn" id="qtySet">Count</button></div></div>` : ""}
+      ${isCons(i) ? `<div class="card pad qtybig" style="margin-top:12px"><div><small>Usable</small><b style="${lowStock(i) ? "color:var(--bad)" : ""}">${usable(i)} ${esc(i.unit || "")}</b><small>${+i.qtyBad ? `<span style="color:var(--bad)">${esc(i.qtyBad)} broken</span> · ${esc(i.qty || 0)} in total` : `${esc(i.qty || 0)} in total`}${i.qtyMin !== "" ? ` · reorder at ${esc(i.qtyMin)}` : ""}</small></div><div class="qty"><button data-qty="${esc(i.id)}" data-d="-1">−</button><button data-qty="${esc(i.id)}" data-d="1">+</button><button class="btn" id="qtySet">Count</button></div></div>
+        <div class="stack" style="margin-top:8px;display:flex;gap:8px"><button class="btn bad" data-badstock="${esc(i.id)}">Report broken</button>${+i.qtyBad ? `<button class="btn" data-sortbad="${esc(i.id)}">Sort the ${esc(i.qtyBad)} broken</button>` : ""}</div>` : ""}
       ${i.photo ? `<img class="mainphoto" src="https://drive.google.com/thumbnail?id=${encodeURIComponent(i.photo)}&sz=w1200" alt="" loading="lazy">` : ""}`,
     acts: `${i.faultText ? actBtn("stage", "Repair: " + stageName(i.faultStage), "wrench") : ""}${actBtn("book", "Book", "cal")}${actBtn("loan", "Lend out", "hand")}${actBtn("note", "Add note", "note")}${actBtn("photo", "Photo", "cam")}${actBtn("dup", "Duplicate", "copy")}${isCase(i) ? actBtn("pack", "Pack: scan in", "box") : ""}`,
     details: kv("Type", KIND[i.kind || ""]) + kv("Ownership", ownName(i.own) + (i.supplier ? " · " + esc(i.supplier) : "")) + kv("Contract / PO", esc(i.contract)) + kv("Return due", i.returnDue ? uk(i.returnDue) + " · " + dueTxt(i.returnDue) : "") + kv("Bought", i.bought ? uk(i.bought) : "") + kv("Warranty", i.warranty ? "until " + uk(i.warranty) : "") + kv("Licence", i.licence ? "until " + uk(i.licence) : "") + kv("Network", esc([i.host, i.ip, i.mac].filter(Boolean).join(" · "))) + kv("Tags", esc(i.tags)) + kv("Repairs to date", +i.repairCost ? money(i.repairCost) : ""),
@@ -1291,13 +1434,41 @@ async function itemPhoto(i){
   inp.onchange = async () => { const f = inp.files[0]; if (!f) return; toast("Uploading…"); try { const data = await shrink(f); const r = await api.post({a:"photo", id:i.id, data}); if (!r.ok) throw new Error(r.error); update(i.id, {photo:r.fileId}, "edit", "Photo added"); toast("Photo saved"); } catch(e){ toast("Photo not saved: " + e.message, 4000); } };
   inp.click();
 }
-async function qtyChange(id, d){ if (!await needAuth()) return; const i = S.items[id]; const q = Math.max(0, Number(i.qty || 0) + d); update(id, {qty:String(q)}, "edit", (d < 0 ? "Used " : "Added ") + Math.abs(d) + (i.unit ? " " + i.unit : "") + " · " + q + " left"); if (lowStock({...i, qty:q}) && !lowStock(i)) toast(i.name + " is now low · reorder", 3500); }
+async function qtyChange(id, d){ if (!await needAuth()) return; const i = S.items[id]; const q = Math.max(0, Number(i.qty || 0) + d), u = Math.max(0, q - Number(i.qtyBad || 0)); queueOp({a:"update", id, set:{}, inc:{qty:d}, log:{action:"edit", detail:(d < 0 ? "Used " : "Added ") + Math.abs(d) + (i.unit ? " " + i.unit : "") + " · " + u + " usable"}}); if (lowStock({...i, qty:q}) && !lowStock(i)) toast(i.name + " is now low · reorder", 3500); }
+/* Some of a stock line is broken: the usable count drops, the line itself stays in service */
+async function sheetBadStock(i){
+  if (!await needAuth()) return;
+  const u = usable(i);
+  if (!u) return toast("None usable to report · use Sort the broken instead");
+  openSheet(`<h3>Report broken</h3><p class="sub">${esc(i.name)} · ${u} usable${+i.qtyBad ? ` · ${esc(i.qtyBad)} already broken` : ""}</p>
+    <label class="fld"><span>How many?</span><input id="bN" inputmode="numeric" value="1"></label>
+    <label class="fld"><span>What's wrong?</span><input id="bW" placeholder="e.g. won't hold charge, split casing" autocomplete="off"></label>
+    <button class="btn bad full" id="bGo">Take off the usable count</button>`, b => b.querySelector("#bGo").onclick = () => {
+      const n = parseInt(b.querySelector("#bN").value, 10), w = b.querySelector("#bW").value.trim();
+      if (!(n > 0)) return toast("How many are broken?"); if (n > u) return toast("Only " + u + " usable to report");
+      queueOp({a:"update", id:i.id, set:{}, inc:{qtyBad:n}, log:{action:"fault", detail:plural(n, "broken", "broken") + (w ? ": " + w : "") + " · " + (u - n) + " usable"}});
+      closeSheet(); toast((u - n) + " usable" + (lowStock({...i, qtyBad:String(+i.qtyBad + n)}) ? " · now low, reorder" : ""), 3500);
+    });
+}
+async function sheetSortBad(i){
+  if (!await needAuth()) return;
+  const nb = Number(i.qtyBad || 0); if (!nb) return;
+  openSheet(`<h3>Sort the broken ${esc(i.name)}</h3><p class="sub">${nb} broken · ${usable(i)} usable</p>
+    <label class="fld"><span>How many?</span><input id="sN" inputmode="numeric" value="${nb}"></label>
+    <button class="btn pri full" id="sFix">Fixed · back in use</button>
+    <button class="btn full" id="sBin" style="margin-top:10px">Binned · take off stock</button>`, b => {
+    const n = () => { const x = parseInt(b.querySelector("#sN").value, 10); if (!(x > 0) || x > nb){ toast("Between 1 and " + nb); return 0; } return x; };
+    b.querySelector("#sFix").onclick = () => { const x = n(); if (!x) return; queueOp({a:"update", id:i.id, set:{}, inc:{qtyBad:-x}, log:{action:"fix", detail:plural(x, "repaired", "repaired") + " · back in use"}}); closeSheet(); toast(x + " back in use"); };
+    b.querySelector("#sBin").onclick = () => { const x = n(); if (!x) return; queueOp({a:"update", id:i.id, set:{}, inc:{qtyBad:-x, qty:-x}, log:{action:"fix", detail:plural(x, "binned", "binned") + " · off stock"}}); closeSheet(); toast(x + " binned · " + (Number(i.qty || 0) - x) + " left in total"); };
+  });
+}
 
 /* ---------------- router ---------------- */
 const route = () => decodeURIComponent(location.hash.slice(1)) || "home";
 const sheetOpen = () => $("#sheet").classList.contains("on");
 function render(){
   if (!S.loaded) return;
+  rebuildLocs();
   const r = route(), v = $("#view");
   const focusQ = document.activeElement?.id === "q";
   const same = render.last === r, y = scrollY;
@@ -1341,7 +1512,7 @@ function openSheet(html, onMount, onClose){ $("#sheetBody").onclick = null; $("#
 function closeSheet(){ $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on"); const f = onSheetClose; onSheetClose = null; f?.(); setTimeout(render, 260); }
 $("#scrim").addEventListener("click", closeSheet);
 const allLocs = () => [...new Set([...LOCS, ...items().map(i => i.loc), ...items().map(i => i.home)].filter(Boolean))].sort();
-const locOpts = sel => allLocs().map(l => `<option ${l === sel ? "selected" : ""}>${esc(l)}</option>`).join("");
+const locOpts = sel => [...LOCDEF.map(l => `<option value="${esc(l.name)}" ${l.name === sel ? "selected" : ""}>${esc(indent(l.depth) + l.name)}</option>`), ...allLocs().filter(l => !LOCS.includes(l)).map(l => `<option ${l === sel ? "selected" : ""}>${esc(l)}</option>`)].join("");
 const EVERY = [["", "Not required"], ["3", "Every 3 months"], ["6", "Every 6 months"], ["12", "Every 12 months"], ["24", "Every 24 months"], ["48", "Every 48 months"]];
 const everyOpts = v => EVERY.map(([k, l]) => `<option value="${k}" ${String(v || "") === k ? "selected" : ""}>${l}</option>`).join("");
 
@@ -1380,7 +1551,7 @@ async function sheetMove(i){
   openSheet(`<h3>Place ${esc(i.id)}</h3><p class="sub">${esc(i.name)} · ${i.status === "out" ? "out with " + esc(i.holder) : "now in " + esc(i.loc || "—")}</p>
   <button class="btn pri full" id="mScan">Scan a location tag</button>
   <div class="sec"><h2>Or pick one</h2></div>
-  <div class="rows" id="mList">${[...LOCS, ...extra].map(l => `<button class="row" data-place="${esc(l)}"><div class="t"><b>${esc(l)}</b>${l === i.home ? "<small>Home</small>" : ""}</div>${l === i.loc && i.status !== "out" ? `<span class="r">Here now</span>` : ""}${CHEV}</button>`).join("")}</div>
+  <div class="rows" id="mList">${[...LOCDEF.map(L => [L.name, L.depth]), ...extra.map(l => [l, 0])].map(([l, d]) => `<button class="row" data-place="${esc(l)}" ${d ? `style="padding-left:${14 + d * 18}px"` : ""}><div class="t"><b>${d ? `<span style="color:var(--mute)">↳</span> ` : ""}${esc(l)}</b>${l === i.home ? "<small>Home</small>" : ""}</div>${l === i.loc && i.status !== "out" ? `<span class="r">Here now</span>` : ""}${CHEV}</button>`).join("")}</div>
   <label class="fld" style="margin-top:14px"><span>Somewhere else</span><input id="mNew" placeholder="e.g. Dressing room 2" autocomplete="off" enterkeyhint="done"></label>
   <label class="fld" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="mHome" style="width:24px;height:24px;min-height:0"><span style="margin:0;font-size:15px">Make this its home</span></label>`, b => {
     const go = l => { if (!l) return; const d = placeItem(i, l, b.querySelector("#mHome").checked); closeSheet(); toast(d); };
@@ -1423,6 +1594,7 @@ async function sheetEdit(i, isNew, preset = {}){
     <label class="fld"><span>Home location</span><select id="eLoc">${locOpts(it.home || it.loc)}</select></label>
     <div class="row2"><label class="fld"><span>PAT</span><select id="ePatE">${everyOpts(it.patEvery)}</select></label><label class="fld"><span>Last PAT</span><input type="date" id="ePat" value="${esc(it.patLast)}"></label></div>
     <div class="row2"><label class="fld"><span>LOLER</span><select id="eLolE">${everyOpts(it.lolerEvery)}</select></label><label class="fld"><span>Last LOLER</span><input type="date" id="eLol" value="${esc(it.lolerLast)}"></label></div>
+    ${TESTS().filter(T => !T.builtin).map(T => `<div class="row2"><label class="fld"><span>${esc(T.name)}</span><select data-te="${esc(T.k)}">${everyOpts(tEvery(it, T) || (isNew && (T.cats || []).includes(it.cat) ? T.every : ""))}</select></label><label class="fld"><span>Last ${esc(T.short)}</span><input type="date" data-tl="${esc(T.k)}" value="${esc(tLast(it, T))}"></label></div><label class="fld"><span>${esc(T.short)} certificate / reference</span><input data-tc="${esc(T.k)}" value="${esc(tCert(it, T))}" placeholder="optional"></label>`).join("")}
     <label class="fld"><span>Notes</span><textarea id="eNotes" rows="2">${esc(it.notes)}</textarea></label>
     <details class="more"><summary>Ownership & purchase</summary>
       <div class="row2"><label class="fld"><span>Ownership</span><select id="eOwn">${OWN.map(([k, n]) => `<option value="${k}" ${(it.own || "") === k ? "selected" : ""}>${n}</option>`).join("")}</select></label><label class="fld"><span>Supplier / hire company</span><input id="eSup" value="${esc(it.supplier)}"></label></div>
@@ -1438,6 +1610,7 @@ async function sheetEdit(i, isNew, preset = {}){
     ${!isNew ? `<button class="btn full" id="eRetire" style="margin-top:10px">${it.status === "retired" ? "Bring back into service" : "Retire item"}</button>` : ""}`, b => {
     const g = s => b.querySelector(s).value.trim();
     let kind = it.kind || "";
+    if (isNew) b.querySelector("#eCat").onchange = e => { const c = e.target.value; TESTS().filter(T => !T.builtin && (T.cats || []).includes(c)).forEach(T => { const sel = b.querySelector(`[data-te="${T.k}"]`); if (sel && !sel.value) sel.value = T.every; if (c === "DRP") b.querySelector("#ePatE").value = ""; }); };
     b.querySelector("#eKind").onclick = e => { const c = e.target.closest("[data-ekind]"); if (!c) return; kind = c.dataset.ekind; b.querySelectorAll("[data-ekind]").forEach(x => x.classList.toggle("on", x === c)); b.querySelector("#eQty").hidden = kind !== "consumable"; if (kind === "consumable" && isNew){ b.querySelector("#ePatE").value = ""; } };
     b.querySelector("#eGo").onclick = () => {
       const cat = g("#eCat"); let id = it.id, autoId = false;
@@ -1454,6 +1627,8 @@ async function sheetEdit(i, isNew, preset = {}){
         qty:g("#eQ"), qtyMin:g("#eQm"), unit:g("#eU"), own:g("#eOwn"), supplier:g("#eSup"), contract:g("#eCon"), returnDue:g("#eRet"), bought:g("#eBought"), warranty:g("#eWar"),
         host:g("#eHost"), ip:g("#eIp"), mac:g("#eMac").toUpperCase(), licence:g("#eLic"), parent:g("#ePar"), tags:g("#eTags")};
       if (set.parent && set.parent !== it.parent){ const c = S.items[set.parent]; if (c){ set.loc = c.loc; } }
+      { const tj = tjson(it); TESTS().filter(T => !T.builtin).forEach(T => tSet(it, T, {e:b.querySelector(`[data-te="${T.k}"]`).value, l:b.querySelector(`[data-tl="${T.k}"]`).value, c:b.querySelector(`[data-tc="${T.k}"]`).value.trim()}, tj));
+        const nt = canonTests(tj); set.tests = nt === canonTests(tjson(it)) ? (it.tests || "") : nt; }
       const owner = serialOwner(set.serial, isNew ? null : id);
       if (owner){ toast(`Serial ${set.serial} is already ${owner.id} (${owner.name}). One item, one record: open that one or fix the serial.`, 6000); b.querySelector("#eSer").focus(); return; }
       if (isNew){ Object.assign(set, {cat, loc:set.loc || home, status:statusForLoc(home), holder:""}); queueOp({a:"update", id, create:true, autoId, set, log:{action:"add", detail:"Added to Forum Kit"}}); }
@@ -1701,7 +1876,13 @@ document.addEventListener("click", async e => {
   if (t.dataset.bulk) return runBulk(t.dataset.bulk);
   if (t.dataset.view){ const v = S.views[+t.dataset.view]; if (v){ S.kit = {...S.kit, ...v.kit}; render(); } return; }
   if (t.dataset.qty){ return qtyChange(t.dataset.qty, +t.dataset.d); }
+  if (t.dataset.badstock) return sheetBadStock(S.items[t.dataset.badstock]);
+  if (t.dataset.sortbad) return sheetSortBad(S.items[t.dataset.sortbad]);
+  if ("addplace" in t.dataset) return sheetPlace(null, t.dataset.addplace);
+  if (t.dataset.editplace) return sheetPlace(locByCode(t.dataset.editplace));
   if (t.dataset.runcheck) return sheetRunCheck(t.dataset.runcheck);
+  if (t.dataset.tsession) return startSession(t.dataset.tsession);
+  if (t.dataset.tpass){ const i = S.items[route().toUpperCase()], T = testByK(t.dataset.tpass); if (!i || !T || !await needAuth()) return; const d = todayIso(); let c; if (!T.builtin){ c = prompt(T.name + " certificate / reference (optional)", tCert(i, T)); if (c === null) return; } update(i.id, tSet(i, T, {l:d, ...(c != null ? {c:c.trim()} : {})}), T.k === "loler" ? "loler" : "pat", T.name + " passed" + (c ? " · " + c.trim() : "")); return toast(T.short + " logged · next due " + uk(due(d, tEvery(i, T)).date)); }
   if (t.dataset.editcheck) return sheetEditCheck(t.dataset.editcheck);
   if (t.dataset.flip && S.ctx?.type === "test"){ const x = S.ctx.results[t.dataset.flip]; sessionMark(S.ctx, t.dataset.flip, x?.r === "pass" ? "fail" : "pass"); return render(); }
   if (t.dataset.lnback){ const l = doc("loan", route().slice(5)); if (l && !l.returned){ if (!await needAuth()) return; loanReturn(l, [t.dataset.lnback]); } return; }
@@ -1721,6 +1902,7 @@ document.addEventListener("click", async e => {
     case "lnBack": { const l = doc("loan", route().slice(5)); if (!await needAuth()) return; return loanReturn(l, l.items || []); }
     case "newCheck": return sheetEditCheck(null);
     case "patSession": return startSession("pat");
+    case "testTypes": return sheetTests();
     case "lolerSession": return startSession("loler");
     case "addCons": return sheetEdit(null, true, {kind:"consumable", cat:"CON", patEvery:"", home:"Sound store", qty:"0", unit:"packs"});
     case "addCase": return sheetEdit(null, true, {kind:"case", cat:"CAS", patEvery:""});
@@ -1770,7 +1952,7 @@ document.addEventListener("click", async e => {
     const a = t.dataset.act;
     if (a === "out") return sheetOut(i);
     if (a === "move") return sheetMove(i);
-    if (a === "fault") return sheetFault(i);
+    if (a === "fault") return isCons(i) ? sheetBadStock(i) : sheetFault(i);
     if (a === "edit") return sheetEdit(i, false);
     if (a === "print") return printNow({[i.id]:1});
     if (a === "stage") return sheetStage(i);
@@ -1784,7 +1966,8 @@ document.addEventListener("click", async e => {
     if (!await needAuth()) return;
     if (a === "in"){ const home = i.home || i.loc; update(i.id, {status:i.faultText ? "fault" : statusForLoc(home), holder:"", loc:home}, "in", "Checked in from " + (i.holder || "out")); cascade(i, {status:statusForLoc(home), holder:"", loc:home}, "in", "Checked in"); Object.values(S.shows).forEach(sh => { if (sh.out?.[i.id] && !sh.back?.[i.id]) queueOp({a:"tick", show:sh.id, key:"back", item:i.id, on:true}); }); return toast("Back home: " + home); }
     if (a === "fix") return sheetFix(i);
-    if (a === "pat"){ const d = iso(today()); update(i.id, {patLast:d}, "pat", "PAT passed"); return toast("PAT logged · next due " + uk(due(d, i.patEvery).date)); }
+    if (a === "pat" || a === "loler"){ const T = testByK(a); const d = todayIso(); update(i.id, tSet(i, T, {l:d}), a, T.name + " passed"); return toast(T.short + " logged · next due " + uk(due(d, tEvery(i, T)).date)); }
+    if (a === "patX"){ const d = iso(today()); update(i.id, {patLast:d}, "pat", "PAT passed"); return toast("PAT logged · next due " + uk(due(d, i.patEvery).date)); }
     if (a === "loler"){ const d = iso(today()); update(i.id, {lolerLast:d}, "loler", "LOLER inspection passed"); return toast("LOLER logged · next due " + uk(due(d, i.lolerEvery).date)); }
     if (a === "found"){ update(i.id, {status:statusForLoc(i.loc)}, "audit", "Found"); return toast("Marked as found"); }
   }
